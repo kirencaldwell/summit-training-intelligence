@@ -1,0 +1,31 @@
+import './shims';
+import './apiBridge';
+import { createServer } from 'node:http';
+import { config } from './config';
+import { notify, status, tick } from './job';
+
+/**
+ * The home service: the morning check on a schedule, with a notification through Home Assistant.
+ *   GET  /health       what happened last
+ *   POST /run          try now (still once a day)
+ *   POST /test-notify  send a test notification
+ * It has no sign-in: publish the port to this machine only (see docker-compose.yml).
+ */
+createServer((req, res) => {
+  const send = (code: number, body: unknown) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  // A web page elsewhere must not be able to trigger anything through a browser on this machine
+  if (req.method === 'POST' && req.headers.origin) return send(403, { error: 'Not allowed from a browser.' });
+  if (req.method === 'GET' && req.url === '/health') return send(200, { ok: !status.lastError, dryRun: config.dryRun, ...status });
+  if (req.method === 'POST' && req.url === '/run') return void tick(true).then(() => send(200, status));
+  if (req.method === 'POST' && req.url === '/test-notify') {
+    return void notify({ title: 'Training: test', message: 'The home service can reach your phone.' })
+      .then(() => send(200, { sent: true }), (err) => send(502, { error: err.message }));
+  }
+  return send(404, { error: 'Not found.' });
+}).listen(config.port, () => {
+  console.log(`Home service on port ${config.port}${config.dryRun ? ' (dry run)' : ''}; local time ${new Date().toString()}`);
+});
+
+setInterval(() => void tick(), 60_000);
+void tick();
+process.on('SIGTERM', () => process.exit(0));

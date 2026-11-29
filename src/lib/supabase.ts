@@ -31,6 +31,14 @@ export interface CorosConnectionRow {
   updated_at: string | null;
 }
 
+export interface AthleteStateRow {
+  key: string;
+  value: unknown;
+  updated_at: string;
+}
+
+const isMissingStateTable = (message: string) => /athlete_state/.test(message) && /does not exist|schema cache|could not find/i.test(message);
+
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 export const supabase = isSupabaseConfigured 
@@ -598,6 +606,56 @@ class DataService {
       { onConflict: 'user_id' },
     );
     if (error) throw new Error(`The COROS connection could not be saved: ${error.message}`);
+  }
+
+  // ── State shared between devices and the home service (athlete_state) ──
+  /** Rows changed in the last `days` days; null when there is nowhere shared to keep them (local mode, or no table yet). */
+  public async getAthleteState(days = 60): Promise<AthleteStateRow[] | null> {
+    if (!(this.mode === 'supabase' && supabase)) return null;
+    const profile = await this.getAuthenticatedProfile();
+    const { data, error } = await supabase
+      .from('athlete_state')
+      .select('key, value, updated_at')
+      .eq('user_id', profile.id)
+      .gte('updated_at', new Date(Date.now() - days * 86400_000).toISOString());
+    if (error) {
+      if (isMissingStateTable(error.message)) return null;
+      throw new Error(`Shared state could not be loaded: ${error.message}`);
+    }
+    return (data || []) as AthleteStateRow[];
+  }
+
+  /** False when there is nowhere shared to keep it. */
+  public async putAthleteState(key: string, value: unknown): Promise<boolean> {
+    if (!(this.mode === 'supabase' && supabase)) return false;
+    const profile = await this.getAuthenticatedProfile();
+    const { error } = await supabase.from('athlete_state').upsert(
+      { user_id: profile.id, key, value, updated_at: new Date().toISOString() },
+      { onConflict: 'user_id,key' },
+    );
+    if (error) {
+      if (isMissingStateTable(error.message)) return false;
+      throw new Error(`Shared state could not be saved: ${error.message}`);
+    }
+    return true;
+  }
+
+  /** Creates the row only if nobody has: how one of two devices wins a once-a-day job. */
+  public async createAthleteState(key: string, value: unknown): Promise<'created' | 'exists' | 'unavailable'> {
+    if (!(this.mode === 'supabase' && supabase)) return 'unavailable';
+    const profile = await this.getAuthenticatedProfile();
+    const { error } = await supabase.from('athlete_state').insert({ user_id: profile.id, key, value });
+    if (!error) return 'created';
+    if (error.code === '23505') return 'exists';
+    if (isMissingStateTable(error.message)) return 'unavailable';
+    throw new Error(`Shared state could not be saved: ${error.message}`);
+  }
+
+  public async deleteAthleteState(key: string): Promise<void> {
+    if (!(this.mode === 'supabase' && supabase)) return;
+    const profile = await this.getAuthenticatedProfile();
+    const { error } = await supabase.from('athlete_state').delete().eq('user_id', profile.id).eq('key', key);
+    if (error && !isMissingStateTable(error.message)) throw new Error(`Shared state could not be removed: ${error.message}`);
   }
 
   public async saveIntegrationSettings(settings: Partial<IntegrationSettings>): Promise<void> {

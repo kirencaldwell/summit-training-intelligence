@@ -67,6 +67,9 @@ async function endpoints(): Promise<Endpoints> {
 
 interface Tokens { access_token: string; refresh_token?: string; expires_at: number; client_id: string; scope?: string }
 
+/** COROS rejected the code or refresh token itself (as opposed to being down or unreachable). */
+class Refused extends Error {}
+
 async function tokenRequest(form: Record<string, string>, withResource = true): Promise<Tokens> {
   const ep = await endpoints();
   const body = new URLSearchParams({ ...form, client_id: CLIENT_ID });
@@ -77,7 +80,8 @@ async function tokenRequest(form: Record<string, string>, withResource = true): 
     const error = typeof data.error === 'string' ? data.error : `HTTP ${res.status}`;
     // Some servers reject the resource indicator: try once without it
     if (withResource && ep.resource && /invalid_target|resource/i.test(`${error} ${data.error_description ?? ''}`)) return tokenRequest(form, false);
-    throw new Error(`COROS refused the request (${error}${typeof data.error_description === 'string' ? `: ${data.error_description}` : ''}).`);
+    const Failure = res.status === 400 || res.status === 401 ? Refused : Error;
+    throw new Failure(`COROS refused the request (${error}${typeof data.error_description === 'string' ? `: ${data.error_description}` : ''}).`);
   }
   return {
     access_token: data.access_token,
@@ -222,7 +226,8 @@ async function refresh(req: VercelRequest, res: VercelResponse) {
   try {
     return res.status(200).json(await tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken }));
   } catch (err) {
-    return res.status(401).json({ error: err instanceof Error ? err.message : 'Could not refresh the connection.' });
+    // 401 makes the app forget the connection, so an outage must not look like a refusal
+    return res.status(err instanceof Refused ? 401 : 502).json({ error: err instanceof Error ? err.message : 'Could not refresh the connection.' });
   }
 }
 

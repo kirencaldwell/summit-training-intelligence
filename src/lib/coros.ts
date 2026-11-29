@@ -118,10 +118,21 @@ export class CorosError extends Error {
   }
 }
 
-async function freshTokens(force = false): Promise<CorosTokens> {
-  const tokens = readCorosTokens();
+const expiring = (t: CorosTokens) => t.expires_at - Date.now() <= 60_000;
+
+/**
+ * A usable access token. Another device (or the home service) may have refreshed the shared connection already, which
+ * retires this copy's refresh token, so the account is read before refreshing and again before giving up.
+ * `rejected` is an access token COROS just refused: it is not handed back.
+ */
+async function freshTokens(rejected?: string): Promise<CorosTokens> {
+  const usable = (t: CorosTokens) => !expiring(t) && t.access_token !== rejected;
+  let tokens = readCorosTokens();
+  if (tokens && usable(tokens)) return tokens;
+  await syncCorosConnection();
+  tokens = readCorosTokens();
   if (!tokens) throw new CorosError('COROS is not connected.', true);
-  if (!force && tokens.expires_at - Date.now() > 60_000) return tokens;
+  if (usable(tokens)) return tokens;
   if (!tokens.refresh_token) {
     await persist(null);
     throw new CorosError('The COROS connection expired. Connect it again.', true);
@@ -132,6 +143,9 @@ async function freshTokens(force = false): Promise<CorosTokens> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !valid(data)) {
     if (res.status === 401) {
+      await syncCorosConnection();
+      const latest = readCorosTokens();
+      if (latest && latest.refresh_token !== tokens.refresh_token && usable(latest)) return latest;
       await persist(null);
       throw new CorosError('COROS asked you to sign in again.', true);
     }
@@ -153,7 +167,7 @@ async function callCoros<T>(body: unknown): Promise<T> {
   let tokens = await freshTokens();
   let res = await post(tokens, body);
   if (res.status === 401) {
-    tokens = await freshTokens(true);
+    tokens = await freshTokens(tokens.access_token);
     res = await post(tokens, body);
     if (res.status === 401) throw new CorosError('COROS rejected the connection. Connect it again.', true);
   }

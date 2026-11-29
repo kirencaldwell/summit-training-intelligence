@@ -35,10 +35,11 @@ import { GoogleSignInScreen } from './components/GoogleSignInScreen';
 import { coachEngine } from './lib/ai/coachEngine';
 import { syncCoachSettings } from './lib/coachSettings';
 import { isCorosConnected, syncCorosConnection } from './lib/coros';
-import { readSnapshots, refreshReadiness, snapshotFor, type ReadinessSnapshot } from './lib/readiness';
+import { refreshReadiness, snapshotFor, type ReadinessSnapshot } from './lib/readiness';
+import { runMorning } from './lib/morningRun';
+import { shareRecord, syncMorningState } from './lib/sharedState';
 import {
-  assessReadiness, markMorningChecked, morningAutoApply, morningCheckedToday, readRecords, recordFor, sessionEdit, sessionsForToday, writeRecord,
-  type MorningRecord, type SessionEdit,
+  morningAutoApply, morningCheckedToday, readRecords, type MorningRecord, type SessionEdit,
 } from './lib/morningCheck';
 import { formatLbFromKg } from './lib/units';
 import { collectTags, isEbike, EBIKE_TAG, normalizeTags } from './lib/tags';
@@ -645,9 +646,9 @@ export function App() {
   // The morning check: how recovered the athlete is (COROS sleep, HRV, recovery), and if poorly, an easier version of
   // today's session, applied by itself or suggested (the athlete's choice), with the original kept so it can be restored
   const [morningRecords, setMorningRecords] = useState<Record<string, MorningRecord>>(() => readRecords());
-  const saveMorningRecord = (record: MorningRecord) => {
-    writeRecord(record);
+  const saveMorningRecord = async (record: MorningRecord) => {
     setMorningRecords((prev) => ({ ...prev, [record.session_id]: record }));
+    await shareRecord(record).catch((err) => console.warn('The morning change could not be shared with your other devices:', err));
   };
   const applySessionEdit = async (session: TrainingSession, edit: SessionEdit) => {
     const [saved] = await dataService.saveTrainingSessions([{ ...session, ...edit }]);
@@ -659,24 +660,23 @@ export function App() {
     if (!session) return;
     if (action === 'apply') await applySessionEdit(session, record.proposed);
     else await applySessionEdit(session, record.original);
-    saveMorningRecord({ ...record, status: action === 'apply' ? 'applied' : 'undone' });
+    await saveMorningRecord({ ...record, status: action === 'apply' ? 'applied' : 'undone' });
   };
   const runMorningCheck = async (snapshot: ReadinessSnapshot) => {
-    const today = getLocalDateString();
-    const assessment = assessReadiness(snapshot.facts, Object.values(readSnapshots()), today);
-    const todays = sessionsForToday(trainingSessions, today).filter((s) => !recordFor(s.id, today));
-    if ((assessment.level === 'low' || assessment.level === 'poor') && todays.length > 0) {
-      for (const session of todays.slice(0, 2)) {
-        const edit = await coachEngine.proposeMorningEdit(session, snapshot.facts, assessment);
-        const base = { date: today, session_id: session.id, level: assessment.level, reasons: assessment.reasons, original: sessionEdit(session) };
-        if (!edit) { saveMorningRecord({ ...base, reason: 'The coach kept today\'s session as planned.', status: 'kept', proposed: sessionEdit(session) }); continue; }
-        const { decision: _d, reason, ...proposed } = edit;
-        const record: MorningRecord = { ...base, reason, status: morningAutoApply() ? 'applied' : 'proposed', proposed };
-        if (record.status === 'applied') await applySessionEdit(session, proposed);
-        saveMorningRecord(record);
-      }
-    }
-    markMorningChecked(today);
+    // Pick up anything the home service or another device has already done today
+    await syncMorningState(snapshot.date);
+    setMorningRecords(readRecords());
+    if (morningCheckedToday(snapshot.date)) return;
+    await runMorning({
+      today: snapshot.date,
+      by: 'app',
+      snapshot,
+      sessions: sessionsRef.current,
+      autoApply: morningAutoApply(),
+      propose: (session, assessment) => coachEngine.proposeMorningEdit(session, snapshot.facts, assessment),
+      apply: applySessionEdit,
+      save: saveMorningRecord,
+    });
   };
   const morningRunRef = useRef(false);
   useEffect(() => {
@@ -686,6 +686,28 @@ export function App() {
     runMorningCheck(corosSnapshot).catch((err) => console.warn('The morning check could not finish:', err));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [corosSnapshot, profile, trainingSessions.length > 0]);
+
+  // The home service can change today's session while the app is closed or in the background: when the app is looked at
+  // again, fetch its records and, if there is something new, the sessions
+  useEffect(() => {
+    if (!profile?.id) return;
+    const pull = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const before = JSON.stringify(readRecords());
+        await syncMorningState(getLocalDateString());
+        const records = readRecords();
+        setMorningRecords(records);
+        setCorosSnapshot((current) => snapshotFor() ?? current);
+        if (JSON.stringify(records) !== before) setTrainingSessions(await dataService.getTrainingSessions());
+      } catch (err) {
+        console.warn('Could not fetch the morning check from your account:', err);
+      }
+    };
+    void pull();
+    document.addEventListener('visibilitychange', pull);
+    return () => document.removeEventListener('visibilitychange', pull);
+  }, [profile?.id]);
 
   // Sessions being scored right now (software only: duration, load and the plan's measurable checks)
   const [scoringSessionIds, setScoringSessionIds] = useState<string[]>([]);

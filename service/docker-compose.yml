@@ -1,0 +1,20 @@
+name: summit-coach
+services:
+  summit-coach:
+    build:
+      context: ..
+      dockerfile: service/Dockerfile
+    image: summit-coach:latest
+    container_name: summit-coach
+    restart: unless-stopped
+    env_file: ../.env
+    ports:
+      # This machine only: the port has no sign-in
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 1m
+      timeout: 10s
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }

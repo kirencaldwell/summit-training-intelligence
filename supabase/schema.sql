@@ -272,6 +272,18 @@ ALTER TABLE public.llm_usage ADD COLUMN IF NOT EXISTS history_text TEXT;
 ALTER TABLE public.llm_usage ADD COLUMN IF NOT EXISTS response_text TEXT;
 CREATE INDEX IF NOT EXISTS idx_llm_usage_user_date ON public.llm_usage (user_id, created_at DESC);
 
+-- Small pieces of state the app and the home service (service/) both need: daily readiness readings, what the
+-- morning check changed (with the original, for undo), its once-a-day marker and its auto-apply setting.
+CREATE TABLE IF NOT EXISTS public.athlete_state (
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, key)
+);
+ALTER TABLE public.athlete_state ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users can manage own athlete state" ON public.athlete_state;
+
 -- ---------------------------------------------------------
 -- INDEXES FOR PERFORMANCE
 -- ---------------------------------------------------------
@@ -390,6 +402,11 @@ CREATE POLICY "Users can update own integration settings" ON public.integration_
   FOR UPDATE TO authenticated USING (user_id = (SELECT public.current_profile_id()))
   WITH CHECK (user_id = (SELECT public.current_profile_id()));
 GRANT SELECT, INSERT, UPDATE ON public.integration_settings TO authenticated;
+
+CREATE POLICY "Users can manage own athlete state" ON public.athlete_state
+  FOR ALL TO authenticated USING (user_id = (SELECT public.current_profile_id()))
+  WITH CHECK (user_id = (SELECT public.current_profile_id()));
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.athlete_state TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
 RETURNS TRIGGER

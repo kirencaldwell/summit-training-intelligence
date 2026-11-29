@@ -1,0 +1,190 @@
+import { coachEngine } from '../src/lib/ai/coachEngine';
+import { getCoachSettings, saveCoachSettings, syncCoachSettings } from '../src/lib/coachSettings';
+import { isCorosConnected, syncCorosConnection } from '../src/lib/coros';
+import {
+  assessReadiness, morningAutoApply, morningCheckedToday, recordFor, sessionEdit, sessionsForToday,
+  type MorningRecord, type ReadinessAssessment, type SessionEdit,
+} from '../src/lib/morningCheck';
+import { runMorning } from '../src/lib/morningRun';
+import { readSnapshots, refreshReadiness, snapshotFor, type ReadinessSnapshot } from '../src/lib/readiness';
+import { shareRecord, syncMorningState } from '../src/lib/sharedState';
+import { dataService, supabase } from '../src/lib/supabase';
+import { getLocalDateString } from '../src/lib/trainingSessions';
+import type { TrainingSession } from '../src/types';
+import { config } from './config';
+import { morningNote, type Note } from './message';
+
+export const status = {
+  lastAttempt: '' as string,
+  lastResult: 'No attempt yet.',
+  lastError: '',
+  notifiedOn: '',
+};
+
+export async function notify(note: Note): Promise<void> {
+  if (!config.webhookUrl) throw new Error('HA_WEBHOOK_URL is not set.');
+  const res = await fetch(config.webhookUrl, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...note, url: config.appUrl }), signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Home Assistant answered HTTP ${res.status}.`);
+}
+
+let signedIn = false;
+/** The service key sees every account, so the service picks its one athlete and the app's queries filter by them. */
+async function signIn() {
+  if (signedIn) return;
+  if (!supabase) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set.');
+  let query = supabase.from('profiles').select('user_id').not('user_id', 'is', null);
+  if (config.userId) query = query.eq('user_id', config.userId);
+  const { data, error } = await query;
+  if (error) throw new Error(`Supabase: ${error.message}`);
+  if (data.length !== 1) throw new Error(data.length === 0 ? 'No matching athlete profile was found.' : 'There are several accounts: set SERVICE_USER_ID.');
+  dataService.setAuthenticatedUser({ id: data[0].user_id } as Parameters<typeof dataService.setAuthenticatedUser>[0]);
+  signedIn = true;
+}
+
+/** The coach the athlete chose in the app; a Claude key in this machine's environment takes its place. */
+async function useCoach() {
+  if (!config.anthropicKey) { await syncCoachSettings(); return; }
+  const account = await dataService.getCoachIntegration();
+  saveCoachSettings({
+    provider: 'claude',
+    claudeModel: config.claudeModel || account?.claude_model || getCoachSettings().claudeModel,
+    anthropicKey: config.anthropicKey,
+    workspaceId: process.env.ANTHROPIC_WORKSPACE_ID || '',
+  });
+}
+
+/** Whether the reading holds anything dated today, so yesterday's night is not judged as last night's. */
+const mentionsToday = (s: ReadinessSnapshot, today: string) =>
+  Object.values(s.raw).some((text) => text.includes(today) || text.includes(today.replace(/-/g, '')));
+
+async function applyEdit(session: TrainingSession, edit: SessionEdit) {
+  // Read again: the athlete may have changed or finished the session while the coach was writing
+  const current = (await dataService.getTrainingSessions()).find((s) => s.id === session.id);
+  if (!current || current.status !== 'ACCEPTED' || JSON.stringify(sessionEdit(current)) !== JSON.stringify(sessionEdit(session))) {
+    throw new Error('The session changed while the check was running.');
+  }
+  await dataService.saveTrainingSessions([{ ...current, ...edit }]);
+}
+
+async function saveRecord(record: MorningRecord) {
+  if (!(await shareRecord(record))) throw new Error('The change could not be recorded on the account.');
+}
+
+type Result =
+  | { state: 'wait'; why: string }
+  | { state: 'notify'; note: Note };
+
+async function check(today: string, pastDeadline: boolean): Promise<Result> {
+  await signIn();
+  const rows = await dataService.getAthleteState();
+  if (!rows) throw new Error('The athlete_state table is missing: run the new part of supabase/schema.sql.');
+  if (rows.some((r) => r.key === `service_notified:${today}`)) {
+    status.notifiedOn = today;
+    return { state: 'wait', why: 'Today\'s notification has already been sent.' };
+  }
+  await syncMorningState(today);
+  const todaysRecords = async () => {
+    const sessions = await dataService.getTrainingSessions();
+    return { sessions, records: sessions.map((s) => recordFor(s.id, today)).filter((r): r is MorningRecord => Boolean(r)) };
+  };
+  const problem = async (why: string, snapshot?: ReadinessSnapshot): Promise<Result> => {
+    if (!pastDeadline) return { state: 'wait', why };
+    return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, problem: why, dryRun: config.dryRun }) };
+  };
+
+  if (morningCheckedToday(today)) {
+    // The app got there first: report what it did
+    const snapshot = snapshotFor(today);
+    const assessment = snapshot ? assessReadiness(snapshot.facts, Object.values(readSnapshots()), today) : undefined;
+    return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, assessment }) };
+  }
+
+  await syncCorosConnection();
+  if (!isCorosConnected()) return problem('COROS is not connected. Connect it in the app.');
+  const snapshot = await refreshReadiness(today);
+  if (!mentionsToday(snapshot, today)) return problem('COROS has nothing for today yet. Sync your watch.', snapshot);
+  await useCoach();
+  const sessions = await dataService.getTrainingSessions();
+  const propose = (session: TrainingSession, assessment: ReadinessAssessment) => coachEngine.proposeMorningEdit(session, snapshot.facts, assessment);
+
+  if (config.dryRun) {
+    const assessment = assessReadiness(snapshot.facts, Object.values(readSnapshots()), today);
+    if (assessment.level === 'unknown') return problem('too little sleep and recovery data to judge.', snapshot);
+    const records: MorningRecord[] = [];
+    if (assessment.level !== 'good') {
+      for (const session of sessionsForToday(sessions, today).slice(0, 2)) {
+        const edit = await propose(session, assessment);
+        if (!edit) continue;
+        const { decision: _decision, reason, ...proposed } = edit;
+        records.push({ date: today, session_id: session.id, level: assessment.level, reasons: assessment.reasons, reason, status: 'proposed', original: sessionEdit(session), proposed });
+      }
+    }
+    return { state: 'notify', note: morningNote({ today, sessions, records, snapshot, assessment, dryRun: true }) };
+  }
+
+  const outcome = await runMorning({ today, by: 'service', snapshot, sessions, autoApply: morningAutoApply(), propose, apply: applyEdit, save: saveRecord });
+  if (outcome.state === 'taken') return { state: 'wait', why: 'The app is running the check right now.' };
+  if (outcome.state === 'unknown') return problem('too little sleep and recovery data to judge.', snapshot);
+  return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, assessment: outcome.assessment }) };
+}
+
+const minutesNow = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+
+let running = false;
+let lastTried = 0;
+let warnedOn = '';
+/** Dry runs write nothing to the account, so what they have sent is only remembered here */
+let dryRunOn = '';
+
+/** Called every minute; `force` (a manual run) skips the start time and retry spacing, not the once-a-day or 14:00 rules. */
+export async function tick(force = false): Promise<void> {
+  const today = getLocalDateString();
+  const now = minutesNow();
+  if (running) return;
+  if (now >= config.cutoff && !config.dryRun) {
+    if (force) status.lastResult = 'The morning check does not change anything after 14:00.';
+    return;
+  }
+  if (!force) {
+    if (now < config.start || now >= config.cutoff) return;
+    if (status.notifiedOn === today || dryRunOn === today) return;
+    if (Date.now() - lastTried < config.retryMinutes * 60_000) return;
+  }
+  running = true;
+  lastTried = Date.now();
+  status.lastAttempt = new Date().toISOString();
+  const pastDeadline = now >= config.deadline;
+  try {
+    const result = await check(today, pastDeadline);
+    status.lastError = '';
+    if (result.state === 'wait') {
+      status.lastResult = result.why;
+    } else {
+      const failed = result.note.title.includes('check not done');
+      // One warning a day; a later success still sends the real notification
+      if (!failed || warnedOn !== today || force) await notify(result.note);
+      if (failed) warnedOn = today;
+      else if (config.dryRun) dryRunOn = today;
+      else {
+        status.notifiedOn = today;
+        await dataService.putAthleteState(`service_notified:${today}`, { at: new Date().toISOString(), ...result.note });
+      }
+      status.lastResult = `Sent: ${result.note.title}`;
+    }
+    console.log(new Date().toISOString(), status.lastResult);
+  } catch (err) {
+    status.lastError = err instanceof Error ? err.message : String(err);
+    status.lastResult = 'Failed.';
+    console.error(new Date().toISOString(), 'Morning check failed:', status.lastError);
+    if (pastDeadline && warnedOn !== today) {
+      await notify({ title: 'Training: check not done', message: `${status.lastError} The plan is unchanged.` })
+        .then(() => { warnedOn = today; })
+        .catch((e) => console.error('Could not notify:', e.message));
+    }
+  } finally {
+    running = false;
+  }
+}
