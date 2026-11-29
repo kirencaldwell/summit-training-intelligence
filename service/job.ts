@@ -1,5 +1,5 @@
 import { coachEngine } from '../src/lib/ai/coachEngine';
-import { getCoachSettings, saveCoachSettings, syncCoachSettings } from '../src/lib/coachSettings';
+import { getCoachSettings, saveCoachSettings } from '../src/lib/coachSettings';
 import { isCorosConnected, syncCorosConnection } from '../src/lib/coros';
 import {
   assessReadiness, morningAutoApply, morningCheckedToday, recordFor, sessionEdit, sessionsForToday,
@@ -7,6 +7,7 @@ import {
 } from '../src/lib/morningCheck';
 import { runMorning } from '../src/lib/morningRun';
 import { hasLastNight, readSnapshots, refreshReadiness, snapshotFor, type ReadinessSnapshot } from '../src/lib/readiness';
+import { saveDailyMessage, type DailyMessage } from '../src/lib/dailyMessage';
 import { shareRecord, syncMorningState } from '../src/lib/sharedState';
 import { dataService, supabase } from '../src/lib/supabase';
 import { getLocalDateString } from '../src/lib/trainingSessions';
@@ -21,11 +22,13 @@ export const status = {
   notifiedOn: '',
 };
 
-export async function notify(note: Note): Promise<void> {
+/** Sends the notification; tapping it opens the day's message in the app, which is saved first so it is there. */
+export async function notify({ daily, ...note }: Note & { daily?: DailyMessage }): Promise<void> {
+  if (daily) await saveDailyMessage(daily).catch((err) => console.warn('The message could not be saved for the app:', err.message));
   if (!config.webhookUrl) throw new Error('HA_WEBHOOK_URL is not set.');
   const res = await fetch(config.webhookUrl, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...note, url: config.appUrl }), signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ ...note, url: `${config.appUrl}/#/today` }), signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Home Assistant answered HTTP ${res.status}.`);
 }
@@ -44,15 +47,14 @@ async function signIn() {
   signedIn = true;
 }
 
-/** The coach the athlete chose in the app; a Claude key in this machine's environment takes its place. */
+/** The Claude model chosen in the app (or on this machine), for Claude Code to use. No API key is involved. */
 async function useCoach() {
-  if (!config.anthropicKey) { await syncCoachSettings(); return; }
   const account = await dataService.getCoachIntegration();
+  // Kept in this process only. The app's request code wants a key for Claude; this placeholder never leaves the process
   saveCoachSettings({
     provider: 'claude',
     claudeModel: config.claudeModel || account?.claude_model || getCoachSettings().claudeModel,
-    anthropicKey: config.anthropicKey,
-    workspaceId: process.env.ANTHROPIC_WORKSPACE_ID || '',
+    anthropicKey: 'claude-code',
   });
 }
 
@@ -65,13 +67,46 @@ async function applyEdit(session: TrainingSession, edit: SessionEdit) {
   await dataService.saveTrainingSessions([{ ...current, ...edit }]);
 }
 
+/** The notification, with the coach's points to consider. They are an extra: without them it is still sent. */
+async function compose(input: Omit<Parameters<typeof morningNote>[0], 'considerations'>): Promise<ReturnType<typeof morningNote>> {
+  let considerations: string[] = [];
+  try {
+    await useCoach();
+    const { assessment, snapshot } = input;
+    considerations = await coachEngine.morningConsiderations(
+      input.today,
+      assessment && snapshot ? { level: assessment.level, reasons: assessment.reasons, figures: snapshot.facts } : undefined,
+      input.records,
+    );
+  } catch (err) {
+    console.warn('No points to consider today:', err instanceof Error ? err.message : err);
+  }
+  return morningNote({ ...input, considerations });
+}
+
+/** Today's notification as it would read now, from the reading already saved. Changes nothing and leaves the day open. */
+export async function preview(): Promise<Note> {
+  await signIn();
+  const today = getLocalDateString();
+  await syncMorningState(today);
+  const sessions = await dataService.getTrainingSessions();
+  const records = sessions.map((s) => recordFor(s.id, today)).filter((r): r is MorningRecord => Boolean(r));
+  const snapshot = snapshotFor(today);
+  const assessment = snapshot ? assessReadiness(snapshot.facts, Object.values(readSnapshots()), today) : undefined;
+  const note = await compose({ today, sessions, records, snapshot, assessment });
+  const title = `[Preview] ${note.title}`;
+  const sent = { ...note, title, daily: { ...note.daily, title } };
+  await notify(sent);
+  return sent;
+}
+
 async function saveRecord(record: MorningRecord) {
   if (!(await shareRecord(record))) throw new Error('The change could not be recorded on the account.');
 }
 
 type Result =
   | { state: 'wait'; why: string }
-  | { state: 'notify'; note: Note };
+  | { state: 'notify'; note: ReturnType<typeof morningNote> };
 
 async function check(today: string, pastDeadline: boolean): Promise<Result> {
   await signIn();
@@ -88,14 +123,14 @@ async function check(today: string, pastDeadline: boolean): Promise<Result> {
   };
   const problem = async (why: string, snapshot?: ReadinessSnapshot): Promise<Result> => {
     if (!pastDeadline) return { state: 'wait', why };
-    return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, problem: why, dryRun: config.dryRun }) };
+    return { state: 'notify', note: await compose({ today, ...(await todaysRecords()), snapshot, problem: why, dryRun: config.dryRun }) };
   };
 
   if (morningCheckedToday(today)) {
     // The app got there first: report what it did
     const snapshot = snapshotFor(today);
     const assessment = snapshot ? assessReadiness(snapshot.facts, Object.values(readSnapshots()), today) : undefined;
-    return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, assessment }) };
+    return { state: 'notify', note: await compose({ today, ...(await todaysRecords()), snapshot, assessment }) };
   }
 
   await syncCorosConnection();
@@ -118,13 +153,13 @@ async function check(today: string, pastDeadline: boolean): Promise<Result> {
         records.push({ date: today, session_id: session.id, level: assessment.level, reasons: assessment.reasons, reason, status: 'proposed', original: sessionEdit(session), proposed });
       }
     }
-    return { state: 'notify', note: morningNote({ today, sessions, records, snapshot, assessment, dryRun: true }) };
+    return { state: 'notify', note: await compose({ today, sessions, records, snapshot, assessment, dryRun: true }) };
   }
 
   const outcome = await runMorning({ today, by: 'service', snapshot, sessions, autoApply: morningAutoApply(), propose, apply: applyEdit, save: saveRecord });
   if (outcome.state === 'taken') return { state: 'wait', why: 'The app is running the check right now.' };
   if (outcome.state === 'unknown') return problem('too little sleep and recovery data to judge.', snapshot);
-  return { state: 'notify', note: morningNote({ today, ...(await todaysRecords()), snapshot, assessment: outcome.assessment }) };
+  return { state: 'notify', note: await compose({ today, ...(await todaysRecords()), snapshot, assessment: outcome.assessment }) };
 }
 
 const minutesNow = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -166,7 +201,7 @@ export async function tick(force = false): Promise<void> {
       else if (config.dryRun) dryRunOn = today;
       else {
         status.notifiedOn = today;
-        await dataService.putAthleteState(`service_notified:${today}`, { at: new Date().toISOString(), ...result.note });
+        await dataService.putAthleteState(`service_notified:${today}`, { at: new Date().toISOString(), title: result.note.title });
       }
       status.lastResult = `Sent: ${result.note.title}`;
       console.log(result.note.message);

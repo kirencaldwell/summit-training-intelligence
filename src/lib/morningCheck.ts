@@ -138,6 +138,18 @@ export function validateEdit(original: TrainingSession, raw: string, level: 'low
   };
 }
 
+/** The coach's points for the morning notification: a few short lines of plain text, or none if the reply was unusable. */
+export function parseConsiderations(raw: string): string[] {
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  try {
+    const list: unknown = JSON.parse(start >= 0 && end > start ? raw.slice(start, end + 1) : raw)?.considerations;
+    return Array.isArray(list) ? list.map((v) => text(v, 180)).filter(Boolean).slice(0, 3) : [];
+  } catch {
+    return [];
+  }
+}
+
 // ── What was done: this device's copy (lib/sharedState.ts shares it between devices) ──────────────────
 
 export interface MorningRecord {

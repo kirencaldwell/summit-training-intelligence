@@ -1,9 +1,13 @@
 /**
  * The app's libraries call /api/coach and /api/coros. Here those calls go straight to the same handlers Vercel runs,
- * inside this process, so the prompts and the COROS code exist once.
+ * inside this process, so the prompts and the COROS code exist once. The model behind the coach is Claude Code.
  */
-import coach from '../api/coach';
+import coach, { setLocalModel } from '../api/coach';
 import coros from '../api/coros';
+import { claudeCode } from './claudeCode';
+
+// This service never calls a model API: the coach's prompts go to Claude Code
+setLocalModel(claudeCode);
 
 const handlers: Record<string, (req: any, res: any) => unknown> = { '/api/coach': coach, '/api/coros': coros };
 const realFetch = globalThis.fetch;

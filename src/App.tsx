@@ -37,6 +37,7 @@ import { syncCoachSettings } from './lib/coachSettings';
 import { isCorosConnected, syncCorosConnection } from './lib/coros';
 import { refreshReadiness, snapshotFor, type ReadinessSnapshot } from './lib/readiness';
 import { runMorning } from './lib/morningRun';
+import { DailyMessageView } from './components/DailyMessageView';
 import { shareRecord, syncMorningState } from './lib/sharedState';
 import {
   morningAutoApply, morningCheckedToday, readRecords, type MorningRecord, type SessionEdit,
@@ -1128,6 +1129,15 @@ export function App() {
             onOpenActivity={handleOpenActivity}
             onNavigateTab={setActiveTab}
             onOpenProfile={() => setIsProfileModalOpen(true)}
+            onOpenToday={isSupabaseConfigured ? () => setActiveTab('today') : undefined}
+          />
+        )}
+
+        {activeTab === 'today' && (
+          <DailyMessageView
+            records={Object.values(morningRecords)}
+            onDecision={(record, action) => void handleMorningDecision(record, action)}
+            onOpenWeek={() => { setTrainingView('week'); setActiveTab('training'); }}
           />
         )}
 

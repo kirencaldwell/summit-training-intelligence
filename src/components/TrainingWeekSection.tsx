@@ -9,7 +9,7 @@ import { SessionEditor } from './SessionEditor';
 import { useIsDesktop } from '../lib/useMediaQuery';
 import type { SessionEdit } from '../lib/morningCheck';
 
-export type AppTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile';
+export type AppTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile' | 'today';
 
 export interface TrainingWeekSectionProps {
   trainingSessions: TrainingSession[];

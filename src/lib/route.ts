@@ -1,12 +1,12 @@
 /**
  * The address of each view, kept in the URL hash so the back button steps through the views you visited and a refresh
- * stays where you were: #/goals, #/training/log, #/performance/power.
+ * stays where you were: #/goals, #/training/log, #/performance/power. #/today is the morning message.
  */
-export type RouteTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile';
+export type RouteTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile' | 'today';
 export type RouteTrainingView = 'week' | 'log' | 'plan';
 export type RoutePerformanceView = 'heart-rate' | 'power' | 'travel';
 
-const TABS: RouteTab[] = ['dashboard', 'goals', 'activities', 'training', 'performance', 'coach', 'profile'];
+const TABS: RouteTab[] = ['dashboard', 'goals', 'activities', 'training', 'performance', 'coach', 'profile', 'today'];
 const TRAINING: RouteTrainingView[] = ['week', 'log', 'plan'];
 const PERFORMANCE: RoutePerformanceView[] = ['heart-rate', 'power', 'travel'];
 

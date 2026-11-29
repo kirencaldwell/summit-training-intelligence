@@ -254,7 +254,7 @@ export interface StravaConnectState {
 export interface LlmUsageRecord {
   mode: string;
   tier: 'main' | 'filter';
-  provider: 'gemini' | 'claude';
+  provider: 'gemini' | 'claude' | 'claude-code';
   model: string;
   input_tokens?: number;
   output_tokens?: number;

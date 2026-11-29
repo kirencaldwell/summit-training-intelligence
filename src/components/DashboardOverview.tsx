@@ -19,6 +19,8 @@ interface DashboardOverviewProps {
   onOpenActivity: (activity: Activity) => void;
   onNavigateTab: (tab: AppTab) => void;
   onOpenProfile?: () => void;
+  /** Opens the home service's morning message */
+  onOpenToday?: () => void;
   onAssessGoalReadiness?: (goalId: string) => Promise<{ assessment: GoalReadinessAssessment; synced: boolean }>;
 }
 
@@ -31,6 +33,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onOpenActivity,
   onNavigateTab,
   onOpenProfile,
+  onOpenToday,
   onAssessGoalReadiness,
 }) => {
   const desktop = useIsDesktop();
@@ -71,6 +74,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 xl:gap-6">
+      {onOpenToday && (
+        <button type="button" onClick={onOpenToday} className="order-first flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/20">
+          <span>This morning's message</span>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      )}
+
       {/* Missing thresholds: point the athlete to their profile */}
       {onOpenProfile && (!profile.lthr || !profile.ftp || !profile.weight_kg) && (
         <div className="order-first flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-4">

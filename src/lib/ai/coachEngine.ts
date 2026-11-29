@@ -11,7 +11,7 @@ import { buildWeekSummaries, goalProgress } from '../trainingLog';
 import { scoreSession } from '../sessionScore';
 import { memoryForAI } from '../coachMemory';
 import { parseWeekDraft, type CheckIn, type DraftSession, type WeekBudget } from '../weekBudget';
-import { validateEdit, type ProposedEdit, type ReadinessAssessment } from '../morningCheck';
+import { parseConsiderations, validateEdit, type MorningRecord, type ProposedEdit, type ReadinessAssessment } from '../morningCheck';
 import type { ReadinessFacts } from '../readiness';
 import { parseWorkout, storeWorkout, type StructuredWorkout } from '../workoutStructure';
 import { parseSessionEdit, type SessionEditProposal } from '../sessionEditing';
@@ -889,6 +889,37 @@ class GeminiCoachEngine {
       },
     });
     return validateEdit(session, text, assessment.level);
+  }
+
+  /** What to keep in mind about today's training, for the morning notification. Text only: nothing is changed. */
+  public async morningConsiderations(today: string, today_readiness?: { level: string; reasons: string[]; figures: ReadinessFacts }, changes: MorningRecord[] = []): Promise<string[]> {
+    const { statusData, trainingSessions, progress } = await gatherAthleteContext();
+    const activities = await dataService.getActivities();
+    const p: any = statusData?.profile ?? {};
+    const planned = (trainingSessions ?? []).filter((s: TrainingSession) => s.status === 'ACCEPTED' || s.status === 'COMPLETED');
+    const brief = (s: TrainingSession) => ({ date: s.session_date, title: s.title, sport_type: s.sport_type, duration_minutes: s.duration_minutes, target_tss: s.target_tss, focus: s.focus, status: s.status });
+    const text = await postCoach({
+      mode: 'morning_note',
+      message: 'What should the athlete keep in mind about today\'s training?',
+      context: {
+        today,
+        todays_sessions: planned.filter((s: TrainingSession) => s.session_date === today).map((s: TrainingSession) => ({ ...brief(s), details: s.details })),
+        this_mornings_check: changes.map((r) => ({ status: r.status, reason: r.reason, from: r.original.title, to: r.proposed.title })),
+        readiness: today_readiness,
+        training_load: { ctl: statusData?.pmc?.ctl, atl: statusData?.pmc?.atl, form_tsb: statusData?.pmc?.tsb },
+        athlete: { ftp: p.ftp, lthr: p.lthr, notes: p.notes, injury_notes: p.injury_notes?.length ? p.injury_notes : undefined },
+        recent_activities: activities.slice(0, 6).map((a) => ({
+          date: getLocalDateString(new Date(a.start_date)), title: a.title, sport_type: a.sport_type, duration_minutes: Math.round(a.duration_seconds / 60),
+          tss: Math.round(resolveTss(a, { ftp: p.ftp, lthr: p.lthr }).tss), perceived_exertion: a.perceived_exertion, knee_discomfort_level: a.knee_discomfort_level,
+        })),
+        recent_session_notes: planned.filter((s: TrainingSession) => s.completion_notes && s.session_date < today && s.session_date >= addDaysToDateOnly(today, -7))
+          .map((s: TrainingSession) => ({ date: s.session_date, title: s.title, notes: s.completion_notes })),
+        coming_sessions: planned.filter((s: TrainingSession) => s.session_date > today && s.session_date <= addDaysToDateOnly(today, 3)).map(brief),
+        goals: (progress?.goal_progress ?? []).map((g: any) => ({ goal: g.goal, target_date: g.target_date, status_against_plan: g.status_against_plan })),
+        coach_memory: memoryForAI(await dataService.getCoachMemory()),
+      },
+    });
+    return parseConsiderations(text);
   }
 
   /** The coach rewrites one planned session as the athlete asks. `base` is a proposal being refined. Null when the reply is unusable. */
