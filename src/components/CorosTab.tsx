@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { HeartPulse, Loader2, RefreshCw, Unplug } from 'lucide-react';
 import { CorosError, connectCoros, disconnectCoros, getCorosAccountStatus, isCorosConnected } from '../lib/coros';
-import { assessReadiness, morningAutoApply, setMorningAutoApply } from '../lib/morningCheck';
+import { assessReadiness, morningAutoApply } from '../lib/morningCheck';
 import { readSnapshots, readinessLine, refreshReadiness, type ReadinessSnapshot } from '../lib/readiness';
+import { shareAutoApply } from '../lib/sharedState';
 
 interface CorosTabProps {
   /** Today's reading, held by the app (it is also read automatically when the app opens) */
@@ -97,8 +98,8 @@ export const CorosTab: React.FC<CorosTabProps> = ({ snapshot, onSnapshot }) => {
       })()}
 
       <label className="flex items-start gap-2 rounded-xl border border-white/10 bg-slate-900/40 p-3 text-xs text-slate-300">
-        <input type="checkbox" className="mt-0.5" checked={autoApply} onChange={(e) => { setAutoApply(e.target.checked); setMorningAutoApply(e.target.checked); }} />
-        <span><span className="font-semibold text-white">Ease today's session by itself</span> when I open the app in the morning and I'm not recovered. Off: it suggests the change and I choose. The original is always kept so it can be restored. (This device.)</span>
+        <input type="checkbox" className="mt-0.5" checked={autoApply} onChange={(e) => { setAutoApply(e.target.checked); void shareAutoApply(e.target.checked).catch((err) => setError(err instanceof Error ? err.message : 'Could not save the setting.')); }} />
+        <span><span className="font-semibold text-white">Ease today's session by itself</span> in the morning when I'm not recovered. Off: it suggests the change and I choose. The original is always kept so it can be restored.</span>
       </label>
 
       {snapshot && (

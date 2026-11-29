@@ -1,4 +1,5 @@
 import { CorosError, listCorosTools, queryCoros, type CorosTool } from './coros';
+import { dataService } from './supabase';
 import { addDaysToDateOnly, getLocalDateString } from './trainingSessions';
 
 /**
@@ -45,7 +46,8 @@ export function readSnapshots(): Record<string, ReadinessSnapshot> {
   }
 }
 
-function saveSnapshot(s: ReadinessSnapshot) {
+/** Keeps a reading on this device. */
+export function saveSnapshot(s: ReadinessSnapshot) {
   try {
     const all = readSnapshots();
     all[s.date] = s;
@@ -180,6 +182,7 @@ export async function refreshReadiness(today = getLocalDateString()): Promise<Re
   }
   const snapshot: ReadinessSnapshot = { date: today, fetched_at: new Date().toISOString(), raw, facts: extractReadiness(raw, today), errors };
   saveSnapshot(snapshot);
+  await dataService.putAthleteState(`readiness:${today}`, snapshot).catch((err) => console.warn('The reading could not be shared:', err));
   return snapshot;
 }
 

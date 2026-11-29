@@ -138,7 +138,7 @@ export function validateEdit(original: TrainingSession, raw: string, level: 'low
   };
 }
 
-// ── What was done, kept on this device ──────────────────────────────────────────────────────────────────
+// ── What was done: this device's copy (lib/sharedState.ts shares it between devices) ──────────────────
 
 export interface MorningRecord {
   /** The day this was decided */
@@ -152,6 +152,8 @@ export interface MorningRecord {
   status: 'applied' | 'proposed' | 'kept' | 'undone';
   original: SessionEdit;
   proposed: SessionEdit;
+  /** When this was last changed: the newest copy wins between devices */
+  updated_at?: string;
 }
 
 const RECORDS_KEY = 'summit_morning_records';
@@ -189,7 +191,7 @@ export function setMorningAutoApply(on: boolean) {
   try { if (on) localStorage.removeItem(AUTO_KEY); else localStorage.setItem(AUTO_KEY, 'off'); } catch { /* ignore */ }
 }
 
-/** The check runs once a day on this device. */
+/** The check runs once a day (this is the device's own copy of the marker). */
 export const morningCheckedToday = (date = getLocalDateString()): boolean => {
   try { return localStorage.getItem(CHECKED_KEY) === date; } catch { return false; }
 };
