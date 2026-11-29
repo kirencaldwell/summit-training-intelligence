@@ -7,7 +7,6 @@ const clock = (name: string, fallback: string): number => {
 
 export const config = {
   userId: process.env.SERVICE_USER_ID || '',
-  anthropicKey: process.env.ANTHROPIC_API_KEY || '',
   claudeModel: process.env.CLAUDE_MODEL || '',
   webhookUrl: process.env.HA_WEBHOOK_URL || '',
   appUrl: process.env.APP_URL || 'https://summit-training-intelligence.vercel.app',

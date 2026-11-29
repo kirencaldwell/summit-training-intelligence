@@ -2,13 +2,14 @@ import './shims';
 import './apiBridge';
 import { createServer } from 'node:http';
 import { config } from './config';
-import { notify, status, tick } from './job';
+import { notify, preview, status, tick } from './job';
 
 /**
  * The home service: the morning check on a schedule, with a notification through Home Assistant.
  *   GET  /health       what happened last
  *   POST /run          try now (still once a day)
  *   POST /test-notify  send a test notification
+ *   POST /preview      send today's notification as it would read now; changes nothing
  * It has no sign-in: publish the port to this machine only (see docker-compose.yml).
  */
 createServer((req, res) => {
@@ -21,6 +22,7 @@ createServer((req, res) => {
     return void notify({ title: 'Training: test', message: 'The home service can reach your phone.' })
       .then(() => send(200, { sent: true }), (err) => send(502, { error: err.message }));
   }
+  if (req.method === 'POST' && req.url === '/preview') return void preview().then((note) => send(200, note), (err) => send(502, { error: err.message }));
   return send(404, { error: 'Not found.' });
 }).listen(config.port, () => {
   console.log(`Home service on port ${config.port}${config.dryRun ? ' (dry run)' : ''}; local time ${new Date().toString()}`);
