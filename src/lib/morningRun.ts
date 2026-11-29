@@ -2,7 +2,7 @@ import {
   assessReadiness, recordFor, sessionEdit, sessionsForToday,
   type MorningRecord, type ProposedEdit, type ReadinessAssessment, type SessionEdit,
 } from './morningCheck';
-import { readSnapshots, type ReadinessSnapshot } from './readiness';
+import { hasLastNight, readSnapshots, type ReadinessSnapshot } from './readiness';
 import { claimMorningRun, finishMorningRun, releaseMorningRun } from './sharedState';
 import type { TrainingSession } from '../types';
 
@@ -33,7 +33,8 @@ export type MorningOutcome =
 export async function runMorning(deps: MorningDeps): Promise<MorningOutcome> {
   const { today, snapshot } = deps;
   const assessment = assessReadiness(snapshot.facts, Object.values(readSnapshots()), today);
-  if (assessment.level === 'unknown') return { state: 'unknown', assessment };
+  // Recovery and resting heart rate alone can arrive before the watch has synced the night
+  if (assessment.level === 'unknown' || !hasLastNight(snapshot.facts)) return { state: 'unknown', assessment };
   if ((await claimMorningRun(today, deps.by)) === 'taken') return { state: 'taken' };
   const records: MorningRecord[] = [];
   try {

@@ -110,11 +110,65 @@ const hoursFrom = (v: number): number | undefined => {
   return h >= 2 && h <= 14 ? Math.round(h * 10) / 10 : undefined;
 };
 
+/** COROS sends its text replies as a quoted JSON string (maybe since cut short): the text inside, or the reply as it came. */
+export function replyText(reply: string): string {
+  if (!reply.startsWith('"')) return reply;
+  // A kept reply can be cut mid-string: drop a half-written escape and close the quote
+  for (const candidate of [reply, `${reply.replace(/\\(u[0-9a-fA-F]{0,3})?$/, '')}"`]) {
+    try { const v: unknown = JSON.parse(candidate); if (typeof v === 'string') return v; } catch { /* try the next */ }
+  }
+  return reply;
+}
+
+/** The entries under a day's heading ("2026-11-29", "2026-11-29:" or "--- 20261129 ---"), up to the next one. */
+function dayEntries(text: string, today: string): string[] {
+  const out: string[] = [];
+  let current: string[] | undefined;
+  for (const line of text.split('\n')) {
+    const heading = /^(?:--- )?(\d{4}-?\d{2}-?\d{2})(?::| ---)?\s*$/.exec(line);
+    if (heading || /^={5,}/.test(line)) {
+      if (current) out.push(current.join('\n'));
+      current = heading && compact(heading[1]) === compact(today) ? [] : undefined;
+    } else current?.push(line);
+  }
+  if (current) out.push(current.join('\n'));
+  return out;
+}
+
+/**
+ * COROS's own text replies: a title (usually underlined with "="), then the figures under dated headings. Only today's entries are
+ * read (an older night must not pass for last night's); recovery has no date because it is the figure right now.
+ */
+function readCorosText(text: string, today: string, set: (k: Exclude<keyof ReadinessFacts, 'notes'>, v: number | undefined) => void) {
+  const within = (v: string | undefined, low: number, high: number) => {
+    const n = num(v);
+    return n !== undefined && n >= low && n <= high ? n : undefined;
+  };
+  for (const entry of dayEntries(text, today)) {
+    const sleep = /(?:Daily Sleep|Sleep Summary:\s*\n\s*Total):\s*(\d{1,2})h(?:\s*(\d{1,2})\s*min)?/.exec(entry);
+    if (sleep) set('sleep_hours', hoursFrom(Number(sleep[1]) * 60 + Number(sleep[2] ?? 0)));
+    set('sleep_score', within(/Sleep Score:\s*(\d{1,3})/.exec(entry)?.[1], 0, 100));
+    const hrv = within(/HRV Avg:\s*(\d{1,3})\s*ms/.exec(entry)?.[1], 5, 300);
+    if (hrv !== undefined) {
+      set('hrv_ms', hrv);
+      set('hrv_baseline_ms', within(/Baseline:\s*(\d{1,3})\s*ms/.exec(entry)?.[1], 5, 300));
+    }
+  }
+  const day = `${compact(today).slice(0, 4)}-${compact(today).slice(4, 6)}-${compact(today).slice(6)}`;
+  set('resting_hr', within(new RegExp(`^${day}:\\s*(\\d{2,3})\\s*bpm`, 'm').exec(text)?.[1], 30, 110));
+  set('recovery_pct', within(/^Recovery:\s*(\d{1,3})\s*%/m.exec(text)?.[1], 0, 100));
+}
+
+/** Whether last night is in the figures: without it there is nothing yet to judge the morning by. */
+export const hasLastNight = (f: ReadinessFacts): boolean => f.sleep_hours !== undefined || f.sleep_score !== undefined || f.hrv_ms !== undefined;
+
 /** Picks the figures the coach needs out of everything COROS replied. */
 export function extractReadiness(raw: Record<string, string>, today = getLocalDateString()): ReadinessFacts {
   const facts: ReadinessFacts = { notes: [] };
   const set = <K extends keyof ReadinessFacts>(k: K, v: ReadinessFacts[K]) => { if (facts[k] === undefined && v !== undefined) facts[k] = v; };
-  for (const text of Object.values(raw)) {
+  for (const reply of Object.values(raw)) {
+    const text = replyText(reply);
+    if (/^(={5,}|--- \d{8} ---)/m.test(text)) { readCorosText(text, today, set); continue; }
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { parsed = undefined; }
     if (parsed !== undefined) {
@@ -135,7 +189,7 @@ export function extractReadiness(raw: Record<string, string>, today = getLocalDa
     } else {
       // Plain text: look for the usual labels followed by a number
       const m = (re: RegExp) => { const x = re.exec(text); return x ? num(x[1]) : undefined; };
-      const hrv = m(/\bHRV\b[^0-9\n]{0,20}(\d{2,3})/i); if (hrv && hrv >= 5 && hrv <= 300) set('hrv_ms', hrv);
+      const hrv = m(/\bHRV\b[^0-9\n]{0,20}(\d{2,3})(?![\d-])/i); if (hrv && hrv >= 5 && hrv <= 300) set('hrv_ms', hrv);
       const rhr = m(/resting\s*(?:heart\s*rate|hr)[^0-9\n]{0,20}(\d{2,3})/i); if (rhr && rhr >= 30 && rhr <= 110) set('resting_hr', rhr);
       const rec = m(/recovery[^0-9\n]{0,20}(\d{1,3})\s*%/i); if (rec !== undefined && rec <= 100) set('recovery_pct', rec);
     }
@@ -175,12 +229,14 @@ export async function refreshReadiness(today = getLocalDateString()): Promise<Re
   if (wanted.length === 0) throw new CorosError('COROS did not offer any sleep or recovery queries this app knows.');
   const range = { start: addDaysToDateOnly(today, -13), end: today, today };
   const results = await queryCoros(wanted.map((t) => ({ tool: t.name, args: argsFor(t, range) })));
-  const raw: Record<string, string> = {};
+  const full: Record<string, string> = {};
   const errors: Record<string, string> = {};
   for (const r of results) {
-    if (r.ok) raw[r.tool] = r.text.slice(0, RAW_CAP); else errors[r.tool] = r.text.slice(0, 300);
+    if (r.ok) full[r.tool] = replyText(r.text); else errors[r.tool] = r.text.slice(0, 300);
   }
-  const snapshot: ReadinessSnapshot = { date: today, fetched_at: new Date().toISOString(), raw, facts: extractReadiness(raw, today), errors };
+  // Figures are read from the whole replies (today is often last); only what is kept is cut short
+  const raw = Object.fromEntries(Object.entries(full).map(([tool, text]) => [tool, text.slice(0, RAW_CAP)]));
+  const snapshot: ReadinessSnapshot = { date: today, fetched_at: new Date().toISOString(), raw, facts: extractReadiness(full, today), errors };
   saveSnapshot(snapshot);
   await dataService.putAthleteState(`readiness:${today}`, snapshot).catch((err) => console.warn('The reading could not be shared:', err));
   return snapshot;

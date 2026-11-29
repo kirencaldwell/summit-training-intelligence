@@ -6,7 +6,7 @@ import {
   type MorningRecord, type ReadinessAssessment, type SessionEdit,
 } from '../src/lib/morningCheck';
 import { runMorning } from '../src/lib/morningRun';
-import { readSnapshots, refreshReadiness, snapshotFor, type ReadinessSnapshot } from '../src/lib/readiness';
+import { hasLastNight, readSnapshots, refreshReadiness, snapshotFor, type ReadinessSnapshot } from '../src/lib/readiness';
 import { shareRecord, syncMorningState } from '../src/lib/sharedState';
 import { dataService, supabase } from '../src/lib/supabase';
 import { getLocalDateString } from '../src/lib/trainingSessions';
@@ -56,10 +56,6 @@ async function useCoach() {
   });
 }
 
-/** Whether the reading holds anything dated today, so yesterday's night is not judged as last night's. */
-const mentionsToday = (s: ReadinessSnapshot, today: string) =>
-  Object.values(s.raw).some((text) => text.includes(today) || text.includes(today.replace(/-/g, '')));
-
 async function applyEdit(session: TrainingSession, edit: SessionEdit) {
   // Read again: the athlete may have changed or finished the session while the coach was writing
   const current = (await dataService.getTrainingSessions()).find((s) => s.id === session.id);
@@ -105,7 +101,7 @@ async function check(today: string, pastDeadline: boolean): Promise<Result> {
   await syncCorosConnection();
   if (!isCorosConnected()) return problem('COROS is not connected. Connect it in the app.');
   const snapshot = await refreshReadiness(today);
-  if (!mentionsToday(snapshot, today)) return problem('COROS has nothing for today yet. Sync your watch.', snapshot);
+  if (!hasLastNight(snapshot.facts)) return problem('COROS has no sleep or HRV for last night yet. Sync your watch.', snapshot);
   await useCoach();
   const sessions = await dataService.getTrainingSessions();
   const propose = (session: TrainingSession, assessment: ReadinessAssessment) => coachEngine.proposeMorningEdit(session, snapshot.facts, assessment);
@@ -173,6 +169,7 @@ export async function tick(force = false): Promise<void> {
         await dataService.putAthleteState(`service_notified:${today}`, { at: new Date().toISOString(), ...result.note });
       }
       status.lastResult = `Sent: ${result.note.title}`;
+      console.log(result.note.message);
     }
     console.log(new Date().toISOString(), status.lastResult);
   } catch (err) {
