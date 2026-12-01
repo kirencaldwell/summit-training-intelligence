@@ -6,7 +6,7 @@ import { getLocalDateString, getWeekStartDate } from '../lib/trainingSessions';
 import { AssessmentText } from './ActivityDetailModal';
 import { WorkoutCard } from './WorkoutCard';
 import { SessionEditor } from './SessionEditor';
-import { useIsDesktop } from '../lib/useMediaQuery';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import type { SessionEdit } from '../lib/morningCheck';
 
 export type AppTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile' | 'today';
@@ -54,7 +54,7 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
   allSessions,
 }) => {
   const today = getLocalDateString();
-  const desktop = useIsDesktop();
+  const twoColumns = useMediaQuery('(min-width: 768px)');
   const [completing, setCompleting] = useState<TrainingSession | null>(null);
   const [sessionNotice, setSessionNotice] = useState('');
   const [assessingSessionId, setAssessingSessionId] = useState<string | null>(null);
@@ -283,7 +283,7 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <CalendarDays className="w-4 h-4 text-cyan-400" /> This week
             </h2>
-            <p className="hidden md:block text-xs text-slate-400 mt-1">Sessions still to do come first; completed ones stay at the bottom.</p>
+            <p className="hidden md:block text-xs text-slate-400 mt-1">Sessions still to do on the left, the ones you have completed on the right.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {onDeleteTrainingSessions && pendingSessions.length > 0 && (
@@ -364,28 +364,35 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
           <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{deleteError}</p>
         )}
 
-        {variant === 'plan' && pendingSessions.length === 0 && completedSessions.length > 0 && (
-          <p className="rounded-lg border border-dashed border-white/10 px-4 py-3 text-sm text-slate-400">
-            Nothing left to do this week. Plan the next one with "Plan the week".
-          </p>
-        )}
         {shownSessions.length > 0 ? (
-          <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {(variant === 'plan' ? pendingSessions : shownSessions).map((session) => renderSession(session))}
-          </div>
-          {variant === 'plan' && completedSessions.length > 0 && (
-            <details open={desktop} className="group">
-              <summary className="cursor-pointer select-none list-none flex items-center justify-between min-h-10 xl:pointer-events-none">
-                <span className="text-sm font-bold text-white">Done ({completedSessions.length})</span>
-                <span className="text-xs font-semibold text-cyan-300 xl:hidden group-open:hidden">Show</span>
-              </summary>
-              <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-3">
-                {completedSessions.slice().sort((x, y) => y.session_date.localeCompare(x.session_date)).map((session) => renderSession(session))}
+          variant === 'plan' ? (
+            // Wide screens: upcoming sessions on the left, completed ones on the right. A phone stacks them, completed folded away.
+            <div className="space-y-3 md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0">
+              <div className="space-y-3" aria-label="Upcoming sessions">
+                <h3 className="hidden md:flex min-h-10 items-center justify-between text-sm font-bold text-white">Upcoming <span className="text-xs font-semibold text-slate-400">{pendingSessions.length}</span></h3>
+                {pendingSessions.length === 0 && (
+                  <p className="rounded-lg border border-dashed border-white/10 px-4 py-3 text-sm text-slate-400">Nothing left to do this week. Plan the next one with "Plan the week".</p>
+                )}
+                {pendingSessions.map((session) => renderSession(session))}
               </div>
-            </details>
-          )}
-          </>
+              <details open={twoColumns} className="group space-y-3" aria-label="Completed sessions">
+                <summary className="cursor-pointer select-none list-none flex items-center justify-between min-h-10 md:pointer-events-none">
+                  <span className="text-sm font-bold text-white">Done</span>
+                  <span className="text-xs font-semibold text-slate-400">{completedSessions.length}<span className="ml-2 font-semibold text-cyan-300 md:hidden group-open:hidden">Show</span></span>
+                </summary>
+                <div className="mt-2 space-y-3">
+                  {completedSessions.length === 0 && (
+                    <p className="rounded-lg border border-dashed border-white/10 px-4 py-3 text-sm text-slate-400">Nothing completed yet this week.</p>
+                  )}
+                  {completedSessions.slice().sort((x, y) => y.session_date.localeCompare(x.session_date)).map((session) => renderSession(session))}
+                </div>
+              </details>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {shownSessions.map((session) => renderSession(session))}
+            </div>
+          )
         ) : (
           <div className="rounded-lg border border-dashed border-white/10 px-4 py-5 text-sm text-slate-400">
             {variant === 'plan'
