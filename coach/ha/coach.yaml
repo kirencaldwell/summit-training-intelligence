@@ -1,0 +1,69 @@
+# Coach weight logging for Home Assistant.
+# 1. Put the token in secrets.yaml:   coach_token: "Bearer <contents of ~/coach-data/token on the mini PC>"
+# 2. Merge the blocks below into configuration.yaml (or packages/), then restart HA.
+# 3. Add the dashboard card at the bottom.
+
+input_number:
+  coach_weight_kg:
+    name: Weight (kg)
+    min: 30
+    max: 250
+    step: 0.1
+    mode: box
+    unit_of_measurement: kg
+
+rest_command:
+  coach_log_weight:
+    url: "http://minipc:8790/api/weight"          # or http://100.68.87.29:8790/api/weight
+    method: POST
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: '{"kg": {{ states("input_number.coach_weight_kg") | float }} }'
+
+sensor:
+  - platform: rest
+    name: Coach today
+    resource: "http://minipc:8790/api/today"
+    headers:
+      Authorization: !secret coach_token
+    scan_interval: 300
+    value_template: "{{ value_json.weight_today_kg | default('none') }}"
+    unit_of_measurement: kg
+    json_attributes: [mean_last_7d, slope_kg_per_week, meals_logged]
+
+script:
+  coach_log_weight:
+    alias: Log weight
+    sequence:
+      - action: rest_command.coach_log_weight
+        response_variable: r
+      - action: homeassistant.update_entity
+        target: { entity_id: sensor.coach_today }
+      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
+        data:
+          message: >-
+            {% if r.status == 200 %}Logged {{ states('input_number.coach_weight_kg') }} kg
+            (7-day avg {{ state_attr('sensor.coach_today','mean_last_7d') }}){% else %}Not logged: {{ r.content.error | default(r.status) }}{% endif %}
+
+# Optional: one dismissible reminder, skipped if you already logged. No re-sends.
+automation:
+  - alias: Coach weight reminder
+    trigger: [{ platform: time, at: "07:30:00" }]
+    condition: "{{ states('sensor.coach_today') in ['none','unknown','unavailable'] }}"
+    action:
+      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
+        data:
+          message: "Weigh in? Use the Coach card on your dashboard."
+          data: { tag: coach-weight, clickAction: /lovelace/0 }
+
+# Dashboard card (Edit dashboard > Add card > Manual):
+# type: entities
+# title: Coach
+# entities:
+#   - entity: sensor.coach_today
+#     name: Weight today
+#   - entity: input_number.coach_weight_kg
+#   - type: button
+#     name: Log weight
+#     tap_action: { action: call-service, service: script.coach_log_weight }

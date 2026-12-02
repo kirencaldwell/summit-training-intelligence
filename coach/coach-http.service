@@ -1,0 +1,12 @@
+[Unit]
+Description=Coach store HTTP API
+After=network-online.target
+
+[Service]
+Environment=COACH_BIND=100.68.87.29
+Environment=COACH_PORT=8790
+ExecStart=/usr/bin/python3 /home/kirencaldwell/summit-training-intelligence/coach/http_server.py
+Restart=always
+
+[Install]
+WantedBy=default.target
