@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Minimal MCP server (stdio, JSON-RPC lines) exposing the coach store as tools. Standard library only."""
+import json, sys, traceback
+import store
+
+S = lambda **p: {"type": "object", "properties": p}
+STR, NUM = {"type": "string"}, {"type": "number"}
+DATE = {"type": "string", "description": "YYYY-MM-DD; defaults to today"}
+TOOLS = {
+  "log_weight": (store.log_weight, "Log a body weight reading (kg).",
+      {**S(kg=NUM, date=DATE, raw=STR), "required": ["kg"]}),
+  "log_meal": (store.log_meal, "Log a meal. Keep the athlete's wording in description/raw. Numbers optional; set basis to 'label' only if read from a label, else 'estimate'.",
+      {**S(description=STR, date=DATE, time=STR, kcal=NUM, protein_g=NUM, carbs_g=NUM, fat_g=NUM,
+           basis={"type": "string", "enum": ["estimate", "label", "unknown"]}, confidence=STR, raw=STR), "required": ["description"]}),
+  "log_measurement": (store.log_measurement, "Log a body measurement (e.g. waist, in cm).",
+      {**S(name=STR, value=NUM, unit=STR, date=DATE, raw=STR), "required": ["name", "value"]}),
+  "add_note": (store.add_note, "Save a free-text day note (appetite, sleep, mood, anything not numeric).",
+      {**S(text=STR, date=DATE, kind=STR), "required": ["text"]}),
+  "set_targets": (store.set_targets, "Set daily kcal/protein targets and max weekly loss, effective from start_date. Earlier targets are kept as history.",
+      S(kcal=NUM, protein_g=NUM, max_loss_kg_per_week=NUM, start_date=DATE, note=STR)),
+  "get_day": (store.get_day, "Everything logged for a day, with meal totals and current targets.", S(date=DATE)),
+  "get_range": (store.get_range, "Entries between two dates. tables: any of weight, meals, measurements, notes, targets.",
+      {**S(start=STR, end=STR, tables={"type": "array", "items": STR}), "required": ["start", "end"]}),
+  "get_weight_trend": (store.weight_trend, "7-day mean vs previous 7 days, and slope in kg/week. Use this, not single readings.", S(days={"type": "integer"})),
+  "update_entry": (store.update_entry, "Correct a row by table and id. Previous value is kept in an audit table.",
+      {**S(table=STR, id={"type": "integer"}, fields={"type": "object"}), "required": ["table", "id", "fields"]}),
+  "delete_entry": (store.delete_entry, "Delete a row by table and id (audited).",
+      {**S(table=STR, id={"type": "integer"}), "required": ["table", "id"]}),
+}
+
+def reply(id, result=None, error=None):
+    m = {"jsonrpc": "2.0", "id": id}
+    m["error" if error else "result"] = error or result
+    sys.stdout.write(json.dumps(m) + "\n"); sys.stdout.flush()
+
+def handle(msg):
+    method, id = msg.get("method"), msg.get("id")
+    if id is None: return  # notification
+    if method == "initialize":
+        reply(id, {"protocolVersion": msg["params"].get("protocolVersion", "2025-06-18"),
+                   "capabilities": {"tools": {}}, "serverInfo": {"name": "coach-store", "version": "0.1"}})
+    elif method == "tools/list":
+        reply(id, {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (_, d, s) in TOOLS.items()]})
+    elif method == "tools/call":
+        p = msg["params"]
+        try:
+            fn = TOOLS[p["name"]][0]
+            out = fn(**(p.get("arguments") or {}))
+            reply(id, {"content": [{"type": "text", "text": json.dumps(out, indent=1)}]})
+        except Exception as e:
+            reply(id, {"isError": True, "content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}]})
+    elif method == "ping": reply(id, {})
+    else: reply(id, error={"code": -32601, "message": "method not found"})
+
+for line in sys.stdin:
+    if line.strip():
+        try: handle(json.loads(line))
+        except Exception: traceback.print_exc(file=sys.stderr)
