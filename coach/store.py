@@ -140,3 +140,13 @@ def delete_entry(table, id):
         c.execute("INSERT INTO audit(at,action,tbl,row_id,before) VALUES(?,?,?,?,?)", (now(), "delete", table, id, json.dumps(dict(before))))
         c.execute(f"DELETE FROM {table} WHERE id=?", (id,))
         return {"deleted": dict(before)}
+
+def training_summary(url=None):
+    """Read-only training summary from the home service (it holds the Supabase access; the coach never does)."""
+    import urllib.request
+    url = url or os.environ.get("SUMMIT_SUMMARY_URL", "http://127.0.0.1:8787/summary")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return json.load(r)
+    except Exception as e:
+        raise ValueError(f"training summary unavailable ({type(e).__name__}: {e}); is the summit-coach service running?")

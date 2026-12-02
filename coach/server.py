@@ -22,6 +22,7 @@ TOOLS = {
   "get_range": (store.get_range, "Entries between two dates. tables: any of weight, meals, measurements, notes, targets.",
       {**S(start=STR, end=STR, tables={"type": "array", "items": STR}), "required": ["start", "end"]}),
   "get_weight_trend": (store.weight_trend, "7-day mean vs previous 7 days, and slope in kg/week. Use this, not single readings.", S(days={"type": "integer"})),
+  "get_training_summary": (store.training_summary, "Read-only Summit training data: fitness (CTL/ATL/form), today's and the next 7 days' sessions, this week's plan, last 14 days of activities, active goals. Read it before advising on food or clothing.", S()),
   "update_entry": (store.update_entry, "Correct a row by table and id. Previous value is kept in an audit table.",
       {**S(table=STR, id={"type": "integer"}, fields={"type": "object"}), "required": ["table", "id", "fields"]}),
   "delete_entry": (store.delete_entry, "Delete a row by table and id (audited).",
