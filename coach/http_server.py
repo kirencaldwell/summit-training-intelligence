@@ -61,6 +61,8 @@ def summary():
     lb = lambda kg: None if kg is None else round(kg / 0.45359237, 1)
     return {"date": d["date"], "weight_today_kg": w, "weight_today_lb": lb(w), "mean_last_7d": t.get("mean_last_7d"),
             "mean_last_7d_lb": lb(t.get("mean_last_7d")),
+            "latest_weight_lb": lb(t["latest"]["kg"]) if t.get("latest") else None,
+            "latest_weight_date": t["latest"]["date"] if t.get("latest") else None,
             "slope_lb_per_week": None if t.get("slope_kg_per_week") is None else round(t["slope_kg_per_week"] / 0.45359237, 2),
             "slope_kg_per_week": t.get("slope_kg_per_week"), "meal_totals": d["meal_totals"],
             "meals_logged": len(d["meals"]), "targets": d["targets"],
