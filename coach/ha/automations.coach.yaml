@@ -1,0 +1,70 @@
+# Coach automations: the coach entries from the live /config/automations.yaml (2026-12-03). Merge into automations.yaml.
+- id: coach_weight_reminder
+  alias: Coach weight reminder
+  description: One dismissible reminder; skipped if weight already logged today.
+  triggers:
+  - trigger: time
+    at: 06:30:00
+  conditions:
+  - condition: template
+    value_template: '{{ states("sensor.coach_today") in ["none","unknown","unavailable"]
+      }}'
+  actions:
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.coach_today
+  - delay: 00:00:03
+  - condition: template
+    value_template: '{{ states("sensor.coach_today") in ["none","unknown","unavailable"]
+      }}'
+  - action: notify.mobile_app_kiren_s_phone
+    data:
+      message: Weigh in? Use the Coach card on your dashboard.
+      data:
+        tag: coach-weight
+  mode: single
+- id: coach_push_forecast
+  alias: 'Coach: push forecast'
+  description: Sends the hourly forecast to the coach on the mini PC every 30 minutes.
+  triggers:
+  - trigger: time_pattern
+    minutes: /30
+  - trigger: homeassistant
+    event: start
+  actions:
+  - action: weather.get_forecasts
+    target:
+      entity_id: weather.forecast_home
+    data:
+      type: hourly
+    response_variable: fc
+  - action: rest_command.coach_push_forecast
+    data:
+      hours: '{{ fc["weather.forecast_home"].forecast[:48] }}'
+  mode: single
+- id: coach_wardrobe_sync
+  alias: 'Coach: sync wardrobe list'
+  description: Keeps the wardrobe dropdown in step with the coach store.
+  triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: state
+    entity_id: sensor.coach_wardrobe
+  actions:
+  - action: input_select.set_options
+    target:
+      entity_id: input_select.coach_wardrobe_pick
+    data:
+      options: '{% set ns = namespace(o=[]) %}{% for i in (state_attr(''sensor.coach_wardrobe'',''items'')
+        or []) %}{% set ns.o = ns.o + [i.name ~ '' #'' ~ i.id] %}{% endfor %}{{ ns.o
+        if ns.o else [''(none yet)''] }}'
+  mode: queued
+- id: coach_morning_briefing
+  alias: 'Coach: morning briefing'
+  description: Writes the day's briefing before the morning session.
+  triggers:
+  - trigger: time
+    at: 05:45:00
+  actions:
+  - action: script.coach_refresh_briefing
+  mode: single

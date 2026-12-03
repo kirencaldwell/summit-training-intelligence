@@ -1,0 +1,288 @@
+# Coach scripts: live /config/scripts.yaml from the HA Green (2026-12-03). All scripts in that file are coach scripts.
+coach_log_weight:
+  alias: Log weight
+  mode: single
+  max_exceeded: silent
+  sequence:
+  - action: rest_command.coach_log_weight
+    response_variable: r
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.coach_today
+  - action: notify.mobile_app_kiren_s_phone
+    data:
+      message: '{% if r.status == 200 %}Saved {{ r.content.weight_today_lb }} lb (you
+        entered {{ states(''input_number.coach_weight_lb'') }}){% if r.content.mean_last_7d_lb
+        is not none %}, 7-day avg {{ r.content.mean_last_7d_lb }} lb{% endif %}{% else
+        %}Not logged: {{ r.content.error | default(r.status) }}{% endif %}'
+  - delay: 00:00:05
+coach_log_food:
+  alias: Log food
+  mode: single
+  sequence:
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status_food
+    data:
+      value: Estimating…
+  - action: rest_command.coach_log_food
+    response_variable: r
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.coach_today
+  - if:
+    - condition: template
+      value_template: '{{ r.status == 200 }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_food
+      data:
+        value: ''
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_food
+      data:
+        value: ''
+    else:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_food
+      data:
+        value: 'Food not logged: {{ (r.content.error if r.content is mapping else
+          r.status) | string | truncate(200) }}'
+coach_wear_add:
+  alias: 'Coach: add item to outfit'
+  mode: single
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ ''#'' not in states(''input_select.coach_wardrobe_pick'')
+        }}'
+    then:
+    - stop: none
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_wear_items
+    data:
+      value: '{% set cur = states(''input_text.coach_wear_items'') | trim %}{% set
+        cur = '''' if cur in [''unknown'',''unavailable''] else cur %}{% set n = states(''input_select.coach_wardrobe_pick'').split(''
+        #'')[0] %}{{ (cur ~ '', '' ~ n) if cur else n }}'
+coach_log_outfit:
+  alias: 'Coach: log outfit'
+  mode: single
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ states(''input_text.coach_wear_items'') | trim in ['''',
+        ''unknown'', ''unavailable''] }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: Add at least one item to the outfit.
+    - stop: empty
+  - action: rest_command.coach_log_outfit
+    response_variable: r
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status_clothing
+    data:
+      value: '{% if r.status == 200 %}Outfit saved{% if r.content.saved.temp_c is
+        not none %} ({{ (r.content.saved.temp_c * 9 / 5 + 32) | round }}°F at the
+        time){% endif %}{% else %}Not saved: {{ r.content.error | default(r.status)
+        }}{% endif %}'
+  - if:
+    - condition: template
+      value_template: '{{ r.status == 200 }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id:
+        - input_text.coach_wear_items
+        - input_text.coach_wear_session
+      data:
+        value: ''
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.coach_felt
+      data:
+        option: (not sure)
+    - action: homeassistant.update_entity
+      target:
+        entity_id: sensor.coach_wardrobe
+coach_wear_clear:
+  alias: 'Coach: clear outfit'
+  sequence:
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_wear_items
+    data:
+      value: ''
+coach_add_item:
+  alias: 'Coach: add wardrobe item'
+  mode: single
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ states(''input_text.coach_item_name'') | trim in ['''',
+        ''unknown'', ''unavailable''] }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: Type an item name first.
+    - stop: no name
+  - action: rest_command.coach_add_item
+    response_variable: r
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status_clothing
+    data:
+      value: '{% if r.status == 200 %}Added {{ r.content.saved.name }} ({{ r.content.saved.slot
+        }}){% else %}Not added: {{ r.content.error | default(r.status) }}{% endif
+        %}'
+  - if:
+    - condition: template
+      value_template: '{{ r.status == 200 }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_item_name
+      data:
+        value: ''
+    - action: input_boolean.turn_off
+      target:
+        entity_id:
+        - input_boolean.coach_item_waterproof
+        - input_boolean.coach_item_windproof
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.coach_wardrobe
+  - delay: 00:00:02
+  - action: input_select.set_options
+    target:
+      entity_id: input_select.coach_wardrobe_pick
+    data:
+      options: '{% set ns = namespace(o=[]) %}{% for i in (state_attr(''sensor.coach_wardrobe'',''items'')
+        or []) %}{% set ns.o = ns.o + [i.name ~ '' #'' ~ i.id] %}{% endfor %}{{ ns.o
+        if ns.o else [''(none yet)''] }}'
+coach_remove_item:
+  alias: 'Coach: remove wardrobe item'
+  mode: single
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ ''#'' not in states(''input_select.coach_wardrobe_pick'')
+        }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: Pick an item first.
+    - stop: none
+  - action: rest_command.coach_remove_item
+    response_variable: r
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status_clothing
+    data:
+      value: '{% if r.status == 200 %}Removed {{ r.content.saved.deleted.name }}{%
+        else %}Not removed: {{ r.content.error | default(r.status) }}{% endif %}'
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.coach_wardrobe
+  - delay: 00:00:02
+  - action: input_select.set_options
+    target:
+      entity_id: input_select.coach_wardrobe_pick
+    data:
+      options: '{% set ns = namespace(o=[]) %}{% for i in (state_attr(''sensor.coach_wardrobe'',''items'')
+        or []) %}{% set ns.o = ns.o + [i.name ~ '' #'' ~ i.id] %}{% endfor %}{{ ns.o
+        if ns.o else [''(none yet)''] }}'
+coach_refresh_briefing:
+  alias: 'Coach: refresh briefing'
+  mode: single
+  sequence:
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status
+    data:
+      value: Writing today's briefing…
+  - action: rest_command.coach_refresh_briefing
+    response_variable: r
+  - action: homeassistant.update_entity
+    target:
+      entity_id:
+      - sensor.coach_briefing
+      - sensor.coach_today
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status
+    data:
+      value: '{% if r.status != 200 %}Briefing failed: {{ r.status }}{% elif r.content.error
+        %}Briefing written without tips: {{ r.content.error | truncate(150) }}{% endif
+        %}'
+coach_wore_text:
+  alias: 'Coach: log what I wore'
+  mode: single
+  sequence:
+  - if:
+    - condition: template
+      value_template: '{{ states(''input_text.coach_wear_items'') | trim in ['''',
+        ''unknown''] }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: List what you wore first.
+    - stop: empty
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.coach_status_clothing
+    data:
+      value: Reading your outfit…
+  - action: rest_command.coach_wore_text
+    response_variable: r
+  - if:
+    - condition: template
+      value_template: '{{ r.status == 200 }}'
+    then:
+    - action: input_text.set_value
+      target:
+        entity_id:
+        - input_text.coach_wear_session
+        - input_text.coach_wear_items
+        - input_text.coach_wore_weather
+        - input_text.coach_wore_off
+      data:
+        value: ''
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.coach_felt
+      data:
+        option: (not sure)
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: '{% set s = r.content.saved %}Saved: {{ s[''items''] | join('', '')
+          }}{% if s.felt %} · {{ s.felt | replace(''_'','' '') }}{% endif %}{% if
+          s.temp_c is not none %} · {{ (s.temp_c*9/5+32) | round | int }}°F{% else
+          %} · no temperature known{% endif %}{% if r.content.problem_items %} · problem:
+          {{ r.content.problem_items | join('', '') }}{% endif %}{% if r.content.added_to_wardrobe
+          %} · new: {{ r.content.added_to_wardrobe | join('', '') }}{% endif %}'
+    - action: homeassistant.update_entity
+      target:
+        entity_id: sensor.coach_wardrobe
+    else:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.coach_status_clothing
+      data:
+        value: 'Not saved: {{ (r.content.error if r.content is mapping else r.status)
+          | string | truncate(200) }}'

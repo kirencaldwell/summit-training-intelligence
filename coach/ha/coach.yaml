@@ -1,100 +1,216 @@
-# Coach weight logging for Home Assistant.
-# 1. Put the token in secrets.yaml:   coach_token: "Bearer <contents of ~/coach-data/token on the mini PC>"
-# 2. Merge the blocks below into configuration.yaml (or packages/), then restart HA.
-# 3. Add the dashboard card at the bottom.
+# Coach: live Home Assistant configuration (copied from the HA Green /config on 2026-12-03).
+# This is a reference copy. The coach blocks below are merged into the HA config's configuration.yaml;
+# the non-coach parts of that file (room climate, e-bike, Intervals.icu, etc.) are left out.
+# Secrets: `coach_token` in secrets.yaml = "Bearer <contents of ~/coach-data/token on the mini PC>".
+# Companion files in this folder: scripts.yaml, automations.coach.yaml, lovelace.coach_log.json (the Coach dashboard).
+# The mini PC service is reached at its Tailscale address 100.68.87.29:8790.
 
+input_boolean:
+  coach_item_waterproof:
+    name: Waterproof
+  coach_item_windproof:
+    name: Windproof
+
+rest:
+  - resource: "http://100.68.87.29:8790/api/today"
+    headers:
+      Authorization: !secret coach_token
+    scan_interval: 300
+    sensor:
+      - name: Coach today
+        unique_id: coach_today
+        value_template: "{{ value_json.weight_today_lb }}"
+        unit_of_measurement: lb
+        json_attributes: [mean_last_7d_lb, slope_lb_per_week, meals_logged, meals, meal_totals, kcal_left, protein_left, targets]
+      - name: Coach weight
+        unique_id: coach_weight_latest
+        value_template: "{{ value_json.latest_weight_lb }}"
+        unit_of_measurement: lb
+        device_class: weight
+        state_class: measurement
+        json_attributes: [latest_weight_date]
+      - name: Coach weight 7-day average
+        unique_id: coach_weight_7d
+        value_template: "{{ value_json.mean_last_7d_lb }}"
+        unit_of_measurement: lb
+        device_class: weight
+        state_class: measurement
+
+  - resource: "http://100.68.87.29:8790/api/wardrobe"
+    headers:
+      Authorization: !secret coach_token
+    scan_interval: 600
+    sensor:
+      - name: Coach wardrobe
+        unique_id: coach_wardrobe
+        value_template: "{{ value_json['items'] | length }}"
+        json_attributes: [items, recent_outfits, feel_history]
+
+  - resource: "http://100.68.87.29:8790/api/briefing"
+    headers:
+      Authorization: !secret coach_token
+    scan_interval: 900
+    timeout: 30
+    sensor:
+      - name: Coach briefing
+        unique_id: coach_briefing
+        value_template: "{{ (value_json.created_at or 'not written')[:16] }}"
+        json_attributes: [date, created_at, facts, tips, error]
+
+
+# Coach (weight and food logging; the service runs on the mini PC)
 input_number:
-  coach_weight_kg:
-    name: Weight (kg)
-    min: 30
-    max: 250
+  coach_item_min_f:
+    name: Suits from (°F)
+    min: -20
+    max: 110
+    step: 1
+    mode: box
+    initial: 40
+    unit_of_measurement: "°F"
+  coach_item_max_f:
+    name: Suits up to (°F)
+    min: -20
+    max: 110
+    step: 1
+    mode: box
+    initial: 60
+    unit_of_measurement: "°F"
+  coach_weight_lb:
+    name: Weight (lb)
+    min: 60
+    max: 550
     step: 0.1
     mode: box
-    unit_of_measurement: kg
+    unit_of_measurement: lb
 
 input_text:
   coach_food:
     name: What did you eat?
     max: 255
+  coach_item_name:
+    name: Item name
+    max: 80
+  coach_wear_items:
+    name: Items worn
+    max: 255
+  coach_wear_session:
+    name: Session
+    max: 80
+  coach_status:
+    name: Coach status
+    max: 255
+  coach_status_food:
+    name: Coach food status
+    max: 255
+  coach_status_clothing:
+    name: Coach clothing status
+    max: 255
+  coach_wore_text:
+    name: What I wore and how it felt
+    max: 255
+  coach_wore_weather:
+    name: Weather
+    max: 120
+  coach_wore_off:
+    name: What was off, and when
+    max: 200
 
 rest_command:
+  coach_log_weight:
+    url: "http://100.68.87.29:8790/api/weight"
+    method: POST
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: '{"kg": {{ (states("input_number.coach_weight_lb") | float * 0.45359237) | round(2) }} }'
   coach_log_food:
-    url: "http://minipc:8790/api/eat"
+    url: "http://100.68.87.29:8790/api/eat"
     method: POST
     timeout: 120
     headers:
       Authorization: !secret coach_token
       Content-Type: application/json
     payload: '{"text": {{ states("input_text.coach_food") | tojson }} }'
-
-  coach_log_weight:
-    url: "http://minipc:8790/api/weight"          # or http://100.68.87.29:8790/api/weight
+  coach_push_forecast:
+    url: "http://100.68.87.29:8790/api/forecast"
     method: POST
     headers:
       Authorization: !secret coach_token
       Content-Type: application/json
-    payload: '{"kg": {{ states("input_number.coach_weight_kg") | float }} }'
-
-sensor:
-  - platform: rest
-    name: Coach today
-    resource: "http://minipc:8790/api/today"
+    payload: '{"units": "imperial", "hours": {{ hours | tojson }} }'
+  coach_add_item:
+    url: "http://100.68.87.29:8790/api/wardrobe"
+    method: POST
     headers:
       Authorization: !secret coach_token
-    scan_interval: 300
-    value_template: "{{ value_json.weight_today_kg | default('none') }}"
-    unit_of_measurement: kg
-    json_attributes: [mean_last_7d, slope_kg_per_week, meals_logged]
+      Content-Type: application/json
+    payload: >-
+      {{ {"name": states("input_text.coach_item_name"), "slot": states("input_select.coach_item_slot"),
+          "min_f": states("input_number.coach_item_min_f") | float, "max_f": states("input_number.coach_item_max_f") | float,
+          "waterproof": is_state("input_boolean.coach_item_waterproof", "on"),
+          "windproof": is_state("input_boolean.coach_item_windproof", "on")} | tojson }}
+  coach_remove_item:
+    url: "http://100.68.87.29:8790/api/wardrobe/delete"
+    method: POST
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: '{{ {"id": states("input_select.coach_wardrobe_pick").split("#")[-1] | int(0)} | tojson }}'
+  coach_log_outfit:
+    url: "http://100.68.87.29:8790/api/outfit"
+    method: POST
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: >-
+      {{ {"items": states("input_text.coach_wear_items").split(",") | map("trim") | reject("eq", "") | list,
+          "session": states("input_text.coach_wear_session") or none,
+          "start": states("input_datetime.coach_wear_time")[:5],
+          "felt": "" if states("input_select.coach_felt") == "(not sure)" else states("input_select.coach_felt")} | tojson }}
+  coach_refresh_briefing:
+    url: "http://100.68.87.29:8790/api/briefing/refresh"
+    method: POST
+    timeout: 240
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: "{}"
+  coach_wore_text:
+    url: "http://100.68.87.29:8790/api/wore"
+    method: POST
+    timeout: 120
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: >-
+      {% set f = states("input_select.coach_felt") %}
+      {{ {"text": "Session and time: " ~ states("input_text.coach_wear_session") ~ ". Wore: " ~ states("input_text.coach_wear_items")
+          ~ ". Weather: " ~ (states("input_text.coach_wore_weather") or "not stated")
+          ~ ". Overall feel: " ~ ("not stated" if f == "(not sure)" else f | replace("_", " "))
+          ~ ". What was off: " ~ (states("input_text.coach_wore_off") or "not stated") ~ "."} | tojson }}
+  coach_ping:
+    url: "http://100.68.87.29:8790/api/today"
+    method: GET
+    headers:
+      Authorization: !secret coach_token
 
-script:
-  coach_log_food:
-    alias: Log food
-    sequence:
-      - action: rest_command.coach_log_food
-        response_variable: r
-      - action: input_text.set_value
-        target: { entity_id: input_text.coach_food }
-        data: { value: "" }
-      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
-        data:
-          message: >-
-            {% if r.status == 200 %}Logged (estimates): {{ r.content.saved | map(attribute='description') | join('; ') }}
-            = {{ r.content.meal_totals.kcal | round }} kcal so far today. Undo on the coach page.{% else %}Not logged: {{ r.content.error | default(r.status) }}{% endif %}
-  coach_log_weight:
-    alias: Log weight
-    sequence:
-      - action: rest_command.coach_log_weight
-        response_variable: r
-      - action: homeassistant.update_entity
-        target: { entity_id: sensor.coach_today }
-      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
-        data:
-          message: >-
-            {% if r.status == 200 %}Logged {{ states('input_number.coach_weight_kg') }} kg
-            (7-day avg {{ state_attr('sensor.coach_today','mean_last_7d') }}){% else %}Not logged: {{ r.content.error | default(r.status) }}{% endif %}
+# Coach wardrobe and outfit logging
+input_select:
+  coach_item_slot:
+    name: Slot
+    options: [head, neck, base, mid, outer, hands, legs, feet, other]
+    initial: mid
+  coach_wardrobe_pick:
+    name: Wardrobe item
+    options: ["(none yet)"]
+  coach_felt:
+    name: How did it feel?
+    options: ["(not sure)", too_cold, slightly_cold, just_right, slightly_warm, too_warm]
+    initial: "(not sure)"
 
-# Optional: one dismissible reminder, skipped if you already logged. No re-sends.
-automation:
-  - alias: Coach weight reminder
-    trigger: [{ platform: time, at: "07:30:00" }]
-    condition: "{{ states('sensor.coach_today') in ['none','unknown','unavailable'] }}"
-    action:
-      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
-        data:
-          message: "Weigh in? Use the Coach card on your dashboard."
-          data: { tag: coach-weight, clickAction: /lovelace/0 }
-
-# Dashboard card (Edit dashboard > Add card > Manual):
-# type: entities
-# title: Coach
-# entities:
-#   - entity: sensor.coach_today
-#     name: Weight today
-#   - entity: input_number.coach_weight_kg
-#   - entity: input_text.coach_food
-#   - type: button
-#     name: Log food
-#     tap_action: { action: call-service, service: script.coach_log_food }
-#   - type: button
-#     name: Log weight
-#     tap_action: { action: call-service, service: script.coach_log_weight }
+input_datetime:
+  coach_wear_time:
+    name: Start time
+    has_date: false
+    has_time: true
