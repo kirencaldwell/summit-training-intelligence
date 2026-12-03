@@ -86,7 +86,7 @@ def _rows(c, sql, args=()): return [dict(r) for r in c.execute(sql, args)]
 def get_day(date=None):
     d = _date(date)
     with conn() as c:
-        meals = _rows(c, "SELECT * FROM meals WHERE date=? ORDER BY time, id", (d,))
+        meals = _rows(c, "SELECT * FROM meals WHERE date=? ORDER BY id", (d,))
         tot = {k: round(sum(m[k] or 0 for m in meals), 1) for k in ("kcal", "protein_g", "carbs_g", "fat_g")}
         return {"date": d, "weight": _rows(c, "SELECT * FROM weight WHERE date=?", (d,)), "meals": meals,
                 "meal_totals": tot, "meals_without_kcal": sum(1 for m in meals if m["kcal"] is None),

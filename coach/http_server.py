@@ -63,7 +63,10 @@ def summary():
             "mean_last_7d_lb": lb(t.get("mean_last_7d")),
             "slope_lb_per_week": None if t.get("slope_kg_per_week") is None else round(t["slope_kg_per_week"] / 0.45359237, 2),
             "slope_kg_per_week": t.get("slope_kg_per_week"), "meal_totals": d["meal_totals"],
-            "meals_logged": len(d["meals"]), "targets": d["targets"]}
+            "meals_logged": len(d["meals"]), "targets": d["targets"],
+            "meals": [{k: m[k] for k in ("id", "time", "description", "kcal", "protein_g", "basis", "confidence")} for m in d["meals"]],
+            "kcal_left": None if not d["targets"] or d["targets"]["kcal"] is None else round(d["targets"]["kcal"] - d["meal_totals"]["kcal"]),
+            "protein_left": None if not d["targets"] or d["targets"]["protein_g"] is None else round(d["targets"]["protein_g"] - d["meal_totals"]["protein_g"])}
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Coach log</title>
 <style>body{font:17px system-ui;max-width:28rem;margin:1rem auto;padding:0 1rem}input,button,textarea{font:inherit;width:100%;box-sizing:border-box;margin:.25rem 0;padding:.6rem}
@@ -138,7 +141,7 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/meal": out = store.log_meal(b["description"], b.get("date"), b.get("time"), b.get("kcal"),
                     b.get("protein_g"), b.get("carbs_g"), b.get("fat_g"), source="http")
             elif self.path == "/api/eat":
-                rows = log_food_text(b["text"], b.get("date"), b.get("time"))
+                rows = log_food_text(b["text"], b.get("date"), b.get("time") or (None if b.get("date") else store.dt.datetime.now(store.TZ).strftime("%H:%M")))
                 return self._send(200, {"saved": rows, **summary()})
             elif self.path == "/api/forecast":
                 return self._send(200, store.push_forecast(b["hours"], b.get("units", "imperial")))
