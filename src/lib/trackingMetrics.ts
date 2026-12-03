@@ -10,7 +10,7 @@ import type { MunterParams } from './munter';
  * picks which ones and sets their targets (a declarative definition, never code); the software measures them from
  * the activities, so the numbers come from the athlete's data and cannot be made up.
  */
-export type MetricKind = 'weekly_volume' | 'long_effort' | 'best_power' | 'fitness_ctl' | 'travel_pace' | 'plan_adherence';
+export type MetricKind = 'weekly_volume' | 'long_effort' | 'best_power' | 'fitness_ctl' | 'travel_pace' | 'plan_adherence' | 'weekly_sessions' | 'days_since_flare';
 export type VolumeMeasure = 'hours' | 'miles' | 'vert_ft' | 'tss';
 export type PaceParam = 'ascent' | 'descent' | 'flat' | 'units';
 export type MetricStatus = 'met' | 'ahead' | 'on_track' | 'behind' | 'well_behind' | 'no_data';
@@ -31,6 +31,9 @@ export interface TrackingMetric {
   pace?: PaceParam;
   target: number;
   target_date: string;
+  /** weekly_sessions: only count sessions at least this long (minutes) and/or this hard (TSS); e.g. strength sessions, quality bike sessions */
+  min_minutes?: number;
+  min_tss?: number;
   /** Where the athlete was when the metric was set up: the start of the path to the target */
   start_value?: number;
   start_date?: string;
@@ -70,6 +73,8 @@ export function metricUnit(m: Pick<TrackingMetric, 'kind' | 'measure' | 'pace'>)
     case 'fitness_ctl': return 'CTL';
     case 'travel_pace': return ({ ascent: 'ft/h', descent: 'ft/h', flat: 'mph', units: 'units/h' } as const)[m.pace ?? 'ascent'];
     case 'plan_adherence': return '%';
+    case 'weekly_sessions': return 'sessions/week';
+    case 'days_since_flare': return 'days';
   }
 }
 
@@ -96,6 +101,9 @@ const median = (xs: number[]) => {
   const n = s.length;
   return n === 0 ? undefined : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
 };
+
+/** A knee flare: any activity rated above 0, or tagged "knee-flare" (the athlete reports pain by exception: no report means no pain). */
+export const isKneeFlare = (a: Activity) => (a.knee_discomfort_level ?? 0) > 0 || (a.tags ?? []).includes('knee-flare');
 
 const matchesSports = (a: Activity, m: TrackingMetric) => !isEbike(a) && (!m.sports?.length || m.sports.includes(a.sport_type));
 
@@ -134,6 +142,17 @@ export function metricValueAt(m: TrackingMetric, asOf: string, ctx: MetricContex
       }
       return median(values);
     }
+    case 'weekly_sessions': {
+      const set = within(addDaysToDateOnly(asOf, -6), asOf);
+      return set.filter((a) => (!m.min_minutes || hoursOf(a) * 60 >= m.min_minutes) && (!m.min_tss || resolveTss(a, ctx.loadProfile).tss >= m.min_tss)).length;
+    }
+    case 'days_since_flare': {
+      const all = ctx.activities.filter((a) => localDay(a) <= asOf);
+      if (!all.length) return undefined;
+      const flares = all.filter(isKneeFlare).map(localDay).sort();
+      const last = flares[flares.length - 1] ?? all.map(localDay).sort()[0];
+      return Math.round((new Date(`${asOf}T12:00:00Z`).getTime() - new Date(`${last}T12:00:00Z`).getTime()) / 86400000);
+    }
     case 'plan_adherence': {
       const from = addDaysToDateOnly(asOf, -27);
       const planned = ctx.sessions.filter((s) => (s.status === 'ACCEPTED' || s.status === 'COMPLETED') && s.session_date >= from && s.session_date <= asOf);
@@ -154,7 +173,7 @@ export function evaluateMetric(m: TrackingMetric, ctx: MetricContext, weeks = 12
 
   // Weekly volume is judged on the average of the last 4 finished weeks, so a single short week or the week still in progress doesn't decide it
   let current: number | undefined;
-  if (m.kind === 'weekly_volume') {
+  if (m.kind === 'weekly_volume' || m.kind === 'weekly_sessions') {
     const finished = series.filter((p) => p.week < thisWeek).slice(-4).map((p) => p.value ?? 0);
     current = finished.length ? finished.reduce((s, v) => s + v, 0) / finished.length : undefined;
   } else {
@@ -171,7 +190,10 @@ export function evaluateMetric(m: TrackingMetric, ctx: MetricContext, weeks = 12
   const percentToTarget = total !== 0 ? Math.max(0, Math.min(100, ((current - start) / total) * 100)) : 100;
 
   let status: MetricStatus;
-  if (current >= m.target) status = 'met';
+  if (m.kind === 'days_since_flare') {
+    const sinceStart = Math.round((new Date(`${today}T12:00:00Z`).getTime() - new Date(`${startDate}T12:00:00Z`).getTime()) / 86400000);
+    status = current >= m.target ? 'met' : current >= sinceStart ? 'on_track' : 'behind';
+  } else if (current >= m.target) status = 'met';
   else if (total <= 0) status = 'on_track';
   else {
     const diff = (current - start) / total - elapsed / span;
@@ -189,13 +211,13 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+
 
 const TARGET_RANGE: Record<string, [number, number]> = {
   'weekly_volume:hours': [1, 40], 'weekly_volume:miles': [5, 600], 'weekly_volume:vert_ft': [500, 100000], 'weekly_volume:tss': [50, 2000],
-  'long_effort:hours': [0.5, 30], 'long_effort:miles': [2, 400], 'long_effort:vert_ft': [300, 40000], 'long_effort:tss': [30, 1500],
+  'weekly_sessions:*': [1, 14], 'days_since_flare:*': [7, 365], 'long_effort:hours': [0.5, 30], 'long_effort:miles': [2, 400], 'long_effort:vert_ft': [300, 40000], 'long_effort:tss': [30, 1500],
   'best_power:*': [80, 1000], 'fitness_ctl:*': [10, 200], 'plan_adherence:*': [30, 100],
   'travel_pace:ascent': [300, 5000], 'travel_pace:descent': [500, 10000], 'travel_pace:flat': [1.5, 6], 'travel_pace:units': [1.5, 10],
 };
 
-function stableId(goalId: string, m: Pick<TrackingMetric, 'kind' | 'measure' | 'pace' | 'duration_seconds' | 'sports'>): string {
-  const text = [goalId, m.kind, m.measure ?? '', m.pace ?? '', m.duration_seconds ?? '', (m.sports ?? []).join(',')].join('|');
+export function stableId(goalId: string, m: Pick<TrackingMetric, 'kind' | 'measure' | 'pace' | 'duration_seconds' | 'sports' | 'min_minutes' | 'min_tss'>): string {
+  const text = [goalId, m.kind, m.measure ?? '', m.pace ?? '', m.duration_seconds ?? '', (m.sports ?? []).join(','), m.min_minutes ?? '', m.min_tss ?? ''].join('|');
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `m-${h.toString(36)}`;
