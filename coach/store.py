@@ -4,6 +4,9 @@ Raw text is always kept; structured numbers are optional and flagged as estimate
 All writes go through the functions here (and the MCP tools that wrap them).
 """
 import json, os, sqlite3, datetime as dt
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo(os.environ.get("COACH_TZ", "America/Los_Angeles"))  # the athlete's local day decides 'today'
 
 DB_PATH = os.environ.get("COACH_DB", os.path.expanduser("~/coach-data/coach.db"))
 
@@ -17,13 +20,16 @@ CREATE TABLE IF NOT EXISTS measurements(id INTEGER PRIMARY KEY, date TEXT NOT NU
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, date TEXT NOT NULL, kind TEXT, text TEXT NOT NULL, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS targets(id INTEGER PRIMARY KEY, start_date TEXT NOT NULL, kcal REAL, protein_g REAL,
   max_loss_kg_per_week REAL, note TEXT, source TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS forecast(hour TEXT PRIMARY KEY, temp_c REAL, wind_kph REAL, precip_mm REAL, precip_prob REAL, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS wardrobe(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slot TEXT NOT NULL, min_c REAL, max_c REAL,
+  waterproof INTEGER DEFAULT 0, windproof INTEGER DEFAULT 0, notes TEXT, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, action TEXT, tbl TEXT, row_id INTEGER, before TEXT);
 """
-TABLES = {"weight", "meals", "measurements", "notes", "targets"}
+TABLES = {"weight", "meals", "measurements", "notes", "targets", "wardrobe"}
 BASIS = {"estimate", "label", "unknown"}
 
-def now(): return dt.datetime.now().isoformat(timespec="seconds")
-def today(): return dt.date.today().isoformat()
+def now(): return dt.datetime.now(TZ).isoformat(timespec="seconds")
+def today(): return dt.datetime.now(TZ).date().isoformat()
 
 def conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -101,11 +107,11 @@ def get_range(start, end, tables=None):
 
 def weight_trend(days=28):
     """Daily mean per date; 7-day mean now vs 7 days earlier; slope (kg/week) by least squares over `days`."""
-    since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    since = (dt.date.fromisoformat(today()) - dt.timedelta(days=days)).isoformat()
     with conn() as c:
         rows = _rows(c, "SELECT date, AVG(kg) kg FROM weight WHERE date>=? GROUP BY date ORDER BY date", (since,))
     if not rows: return {"days_with_data": 0}
-    xs = [(dt.date.fromisoformat(r["date"]) - dt.date.today()).days for r in rows]
+    xs = [(dt.date.fromisoformat(r["date"]) - dt.date.fromisoformat(today())).days for r in rows]
     ys = [r["kg"] for r in rows]
     def mean_between(a, b):
         v = [r["kg"] for r, x in zip(rows, xs) if a <= x <= b]
@@ -150,3 +156,103 @@ def training_summary(url=None):
             return json.load(r)
     except Exception as e:
         raise ValueError(f"training summary unavailable ({type(e).__name__}: {e}); is the summit-coach service running?")
+
+
+# ---------------------------------------------------------------- weather and clothing
+SLOTS = ["head", "neck", "base", "mid", "outer", "hands", "legs", "feet", "other"]
+
+def add_wardrobe_item(name, slot, min_c=None, max_c=None, waterproof=False, windproof=False, notes=None, source="chat"):
+    if slot not in SLOTS: raise ValueError(f"slot must be one of {SLOTS}")
+    return _insert("wardrobe", dict(name=name, slot=slot, min_c=_num(min_c, "min_c", -50, 50), max_c=_num(max_c, "max_c", -50, 60),
+        waterproof=int(bool(waterproof)), windproof=int(bool(windproof)), notes=notes, source=source))
+
+def list_wardrobe():
+    with conn() as c: return _rows(c, "SELECT * FROM wardrobe ORDER BY slot, min_c, id")
+
+_F = {"imperial": (lambda t: (t - 32) * 5 / 9, lambda w: w * 1.609344, lambda p: p * 25.4),
+      "metric": (lambda t: t, lambda w: w, lambda p: p)}
+
+def push_forecast(hours, units="imperial"):
+    """hours: [{datetime (ISO, any tz), temperature, wind_speed, precipitation, precipitation_probability}] in `units`."""
+    if units not in _F: raise ValueError("units must be imperial or metric")
+    ft, fw, fp = _F[units]
+    if not isinstance(hours, list) or not 1 <= len(hours) <= 400: raise ValueError("hours must be a list of 1-400 items")
+    n = 0
+    with conn() as c:
+        for h in hours:
+            t = dt.datetime.fromisoformat(str(h["datetime"]).replace("Z", "+00:00"))
+            local = t.astimezone(TZ) if t.tzinfo else t
+            key = local.strftime("%Y-%m-%dT%H:00")
+            c.execute("INSERT OR REPLACE INTO forecast VALUES(?,?,?,?,?,?)", (key,
+                _num(ft(float(h["temperature"])), "temp", -60, 60), _num(fw(float(h.get("wind_speed") or 0)), "wind", 0, 250),
+                _num(fp(float(h.get("precipitation") or 0)), "precip", 0, 500), _num(h.get("precipitation_probability"), "prob", 0, 100), now()))
+            n += 1
+        c.execute("DELETE FROM forecast WHERE hour < ?", ((dt.datetime.now(TZ).replace(tzinfo=None) - dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:00"),))
+    return {"stored": n}
+
+def get_forecast(date=None, start="00:00", end="23:59"):
+    d = _date(date)
+    with conn() as c:
+        return _rows(c, "SELECT * FROM forecast WHERE hour BETWEEN ? AND ? ORDER BY hour", (f"{d}T{start[:2]}:00", f"{d}T{end[:2]}:59"))
+
+# Kit by comfort temperature (deg C, i.e. how it should feel once warmed up). Edit these rows to change the advice.
+BANDS = [  # (min comfort C, label, {slot: generic item})
+  (24, "hot",   {"base": "none or light sleeveless", "mid": "short-sleeve jersey/tee", "legs": "shorts", "hands": "none", "head": "cap or sunglasses", "feet": "light socks"}),
+  (18, "warm",  {"base": "none", "mid": "short-sleeve jersey/tee", "legs": "shorts", "hands": "none", "head": "cap", "feet": "light socks"}),
+  (13, "mild",  {"base": "light short-sleeve base", "mid": "short-sleeve jersey + arm warmers or light vest", "legs": "shorts or knee warmers", "hands": "light gloves optional", "feet": "regular socks"}),
+  (8,   "cool", {"base": "long-sleeve base", "mid": "long-sleeve jersey or light jacket", "legs": "tights or knickers", "hands": "light gloves", "head": "ear band or thin cap", "feet": "thicker socks"}),
+  (3,   "cold", {"base": "thermal long-sleeve base", "mid": "thermal jersey + wind jacket", "legs": "thermal tights", "hands": "insulated gloves", "head": "thermal cap or ear cover", "neck": "buff", "feet": "wool socks, overshoes if riding"}),
+  (-99, "very cold", {"base": "thermal base", "mid": "insulating mid layer", "outer": "winter shell", "legs": "winter tights", "hands": "winter gloves or mitts", "head": "balaclava", "neck": "neck gaiter", "feet": "wool socks + overshoes or winter boots"}),
+]
+WARMUP = {"easy": 3.0, "moderate": 6.0, "hard": 9.0}   # deg C your own heat adds once warmed up
+
+def feels_like_c(temp_c, wind_kph, speed_kph=0.0):
+    v = wind_kph + speed_kph  # apparent wind on you
+    if temp_c <= 10 and v > 4.8:
+        return 13.12 + 0.6215 * temp_c - 11.37 * v ** 0.16 + 0.3965 * temp_c * v ** 0.16
+    return temp_c
+
+def intensity_from(target_tss=None, minutes=None, intensity=None):
+    if intensity: 
+        if intensity not in WARMUP: raise ValueError("intensity must be easy, moderate or hard")
+        return intensity
+    if target_tss and minutes:
+        i = (target_tss / (minutes / 60) / 100) ** 0.5  # TSS = hours * IF^2 * 100
+        return "easy" if i < 0.65 else "moderate" if i < 0.82 else "hard"
+    return "moderate"
+
+def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", intensity=None, target_tss=None, title=None):
+    d = _date(date)
+    hh, mm = int(start[:2]), int(start[3:5] or 0)
+    first = dt.datetime.fromisoformat(f"{d}T{hh:02d}:00")
+    last = first + dt.timedelta(hours=(mm + duration_min) // 60)
+    rows = get_forecast(d, f"{hh:02d}:00", f"{min(last.hour, 23):02d}:59") if last.date() == first.date() else get_forecast(d, f"{hh:02d}:00")
+    out = {"date": d, "start": start, "duration_min": duration_min, "sport": sport, "session": title}
+    if sport in ("zwift", "workout") and not any(w in (title or "").lower() for w in ("commute", "ride", "run", "hike", "ski", "outdoor")):
+        return {**out, "outdoor": False, "advice": "Looks indoor: dress for the room, no weather layers needed."}
+    if not rows:
+        return {**out, "outdoor": True, "error": "no forecast stored for that time; HA pushes it every 30 minutes (check the automation)"}
+    temp = sum(r["temp_c"] for r in rows) / len(rows); wind = max(r["wind_kph"] for r in rows)
+    rain_mm = sum(r["precip_mm"] or 0 for r in rows); prob = max((r["precip_prob"] or 0) for r in rows)
+    speed = 22.0 if sport == "cycling" else 0.0
+    inten = intensity_from(target_tss, duration_min, intensity)
+    feels = feels_like_c(min(r["temp_c"] for r in rows) * 0.5 + temp * 0.5, wind, speed)
+    wet = prob >= 50 or rain_mm >= 0.5
+    comfort = feels + WARMUP[inten] - (2 if wet else 0)
+    label, kit = next((l, k) for lo, l, k in BANDS if comfort >= lo)
+    notes = []
+    if wet: notes.append("rain likely: waterproof or water-resistant shell, and keep spare dry gloves/socks if the ride is long")
+    elif prob >= 30: notes.append(f"{int(prob)}% chance of rain: pack a light shell")
+    if inten == "hard" and duration_min >= 30 and comfort < 13: notes.append("hard effort: start slightly cool; you'll warm up within ~10 minutes")
+    if sport == "cycling" and temp < 10 and duration_min <= 30: notes.append("short ride: hands, feet and ears feel the cold before the core")
+    if temp >= 28: notes.append("hot: bring water, consider sunscreen")
+    if sport == "cycling" and wind >= 25: notes.append("windy: a wind-resistant outer layer matters more than extra insulation")
+    ward = list_wardrobe(); picks = {}
+    for slot in kit:
+        fit = [w for w in ward if w["slot"] == slot and (w["min_c"] is None or w["min_c"] <= comfort) and (w["max_c"] is None or comfort <= w["max_c"])]
+        if wet and slot in ("outer", "mid"): fit = [w for w in fit if w["waterproof"]] or fit
+        if fit: picks[slot] = [w["name"] for w in fit][:3]
+    return {**out, "outdoor": True, "conditions": {"avg_temp_c": round(temp, 1), "avg_temp_f": round(temp * 9 / 5 + 32), "max_wind_kph": round(wind),
+            "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob), "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
+            "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
+            "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes}

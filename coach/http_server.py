@@ -111,6 +111,8 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/eat":
                 rows = log_food_text(b["text"], b.get("date"), b.get("time"))
                 return self._send(200, {"saved": rows, **summary()})
+            elif self.path == "/api/forecast":
+                return self._send(200, store.push_forecast(b["hours"], b.get("units", "imperial")))
             elif self.path == "/api/undo":
                 out = store.delete_entry("meals", int(b["id"]))
             elif self.path == "/api/note": out = store.add_note(b["text"], b.get("date"), b.get("kind"), source="http")
