@@ -241,7 +241,7 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
     comfort = feels + WARMUP[inten] - (2 if wet else 0)
     label, kit = next((l, k) for lo, l, k in BANDS if comfort >= lo)
     notes = []
-    if wet: notes.append("rain likely: waterproof or water-resistant shell, and keep spare dry gloves/socks if the ride is long")
+    if wet: notes.append((f"rain likely ({int(prob)}%)" if prob >= 50 else f"rain in the forecast (~{rain_mm:.1f} mm)") + ": waterproof or water-resistant shell, and keep spare dry gloves/socks if the ride is long")
     elif prob >= 30: notes.append(f"{int(prob)}% chance of rain: pack a light shell")
     if inten == "hard" and duration_min >= 30 and comfort < 13: notes.append("hard effort: start slightly cool; you'll warm up within ~10 minutes")
     if sport == "cycling" and temp < 10 and duration_min <= 30: notes.append("short ride: hands, feet and ears feel the cold before the core")
@@ -253,6 +253,6 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
         if wet and slot in ("outer", "mid"): fit = [w for w in fit if w["waterproof"]] or fit
         if fit: picks[slot] = [w["name"] for w in fit][:3]
     return {**out, "outdoor": True, "conditions": {"avg_temp_c": round(temp, 1), "avg_temp_f": round(temp * 9 / 5 + 32), "max_wind_kph": round(wind),
-            "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob), "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
+            "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob) if any(r["precip_prob"] is not None for r in rows) else None, "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
             "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
             "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes}
