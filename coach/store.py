@@ -288,7 +288,7 @@ def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None
     if isinstance(items, str): items = [i.strip() for i in items.split(",") if i.strip()]
     if not items or not isinstance(items, list): raise ValueError("items required")
     if felt and felt not in FELT: raise ValueError(f"felt must be one of {sorted(FELT)}")
-    d = _date(date); wx = {}
+    d = _date(date); wx = dict(temp_c=None, wind_kph=None, rain_mm=None)
     if start:
         with conn() as c:
             r = c.execute("SELECT * FROM forecast WHERE hour=?", (f"{d}T{start[:2]}:00",)).fetchone()

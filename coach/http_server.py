@@ -48,6 +48,7 @@ WORE_PROMPT = """An athlete describes what they wore for a workout and how it fe
  "felt": "too_cold|slightly_cold|just_right|slightly_warm|too_warm or null (overall, judge from their words)",
  "weather": {"temp_f": number or null, "wind_mph": number or null, "rain": true/false/null},
  "notes": "body parts that were cold/hot, sweat, anything useful, max 150 chars"}
+If the overall feel is "not stated" and nothing was said about being cold or warm, felt is null (never assume just_right).
 Reuse an existing wardrobe name when the athlete means that item (existing: %s). Only use weather numbers they state;
 'windy' with no number -> wind_mph 15, 'very windy' -> 25, 'calm' -> 2. Do not invent items.
 Athlete's description:
