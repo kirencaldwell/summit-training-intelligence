@@ -7,6 +7,8 @@ const clock = (name: string, fallback: string): number => {
 
 export const config = {
   userId: process.env.SERVICE_USER_ID || '',
+  /** Bearer token for POST /mcp; the MCP is off without it */
+  mcpToken: process.env.MCP_TOKEN || '',
   claudeModel: process.env.CLAUDE_MODEL || '',
   webhookUrl: process.env.HA_WEBHOOK_URL || '',
   appUrl: process.env.APP_URL || 'https://summit-training-intelligence.vercel.app',
