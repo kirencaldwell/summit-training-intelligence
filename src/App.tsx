@@ -21,6 +21,7 @@ import { TrainingLog } from './components/TrainingLog';
 import { ElevationCheckPanel, type ElevationChange } from './components/ElevationCheck';
 import { HeartRateDistributionPage } from './components/HeartRateDistributionPage';
 import { CoachBrief } from './components/CoachBrief';
+import { CoachRequests } from './components/CoachRequests';
 import { ProfilePage } from './components/ProfilePage';
 import { CoachMemoryPanel } from './components/CoachMemoryPanel';
 import { ActivityDetailModal } from './components/ActivityDetailModal';
@@ -1085,6 +1086,7 @@ export function App() {
               onMorningDecision={(record, action) => void handleMorningDecision(record, action)}
               onNavigateTab={handleNavigate}
             /></div>
+            <CoachRequests pmc={pmcData} goals={goals} sessions={trainingSessions} onChanged={() => void dataService.getTrainingSessions().then(setTrainingSessions)} />
             <div><CoachMemoryPanel memory={coachMemory} onChange={updateCoachMemory} /></div>
           </div>
         )}
