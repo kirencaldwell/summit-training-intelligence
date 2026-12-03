@@ -35,7 +35,7 @@ export async function notify({ daily, ...note }: Note & { daily?: DailyMessage }
 
 let signedIn = false;
 /** The service key sees every account, so the service picks its one athlete and the app's queries filter by them. */
-async function signIn() {
+export async function signIn() {
   if (signedIn) return;
   if (!supabase) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set.');
   let query = supabase.from('profiles').select('user_id').not('user_id', 'is', null);
