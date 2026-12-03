@@ -38,6 +38,8 @@ def conn():
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
+    if "problem_items" not in {r["name"] for r in c.execute("PRAGMA table_info(outfits)")}:
+        c.execute("ALTER TABLE outfits ADD COLUMN problem_items TEXT")
     return c
 
 def _date(d):
@@ -137,8 +139,11 @@ def update_entry(table, id, fields):
         before = c.execute(f"SELECT * FROM {table} WHERE id=?", (id,)).fetchone()
         if not before: raise ValueError("no such row")
         c.execute("INSERT INTO audit(at,action,tbl,row_id,before) VALUES(?,?,?,?,?)", (now(), "update", table, id, json.dumps(dict(before))))
-        c.execute(f"UPDATE {table} SET {','.join(k+'=?' for k in fields)}, updated_at=? WHERE id=?", [*fields.values(), now(), id])
-        return dict(c.execute(f"SELECT * FROM {table} WHERE id=?", (id,)).fetchone())
+        vals = [json.dumps(v) if isinstance(v, list) else v for v in fields.values()]
+        c.execute(f"UPDATE {table} SET {','.join(k+'=?' for k in fields)}, updated_at=? WHERE id=?", [*vals, now(), id])
+        out = dict(c.execute(f"SELECT * FROM {table} WHERE id=?", (id,)).fetchone())
+    if table == "outfits": out["relearned"] = relearn_wardrobe_ranges()
+    return out
 
 def delete_entry(table, id):
     if table not in TABLES: raise ValueError("unknown table")
@@ -147,7 +152,9 @@ def delete_entry(table, id):
         if not before: raise ValueError("no such row")
         c.execute("INSERT INTO audit(at,action,tbl,row_id,before) VALUES(?,?,?,?,?)", (now(), "delete", table, id, json.dumps(dict(before))))
         c.execute(f"DELETE FROM {table} WHERE id=?", (id,))
-        return {"deleted": dict(before)}
+    out = {"deleted": dict(before)}
+    if table == "outfits": out["relearned"] = relearn_wardrobe_ranges()
+    return out
 
 def training_summary(url=None):
     """Read-only training summary from the home service (it holds the Supabase access; the coach never does)."""
@@ -290,7 +297,7 @@ def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None
     if wind_kph is not None: wx["wind_kph"] = _num(wind_kph, "wind_kph", 0, 200)
     if rain_mm is not None: wx["rain_mm"] = _num(rain_mm, "rain_mm", 0, 300)
     row = _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
-                                  notes=notes, source=source, **wx))
+                                  notes=notes, source=source, problem_items=json.dumps([str(i) for i in (problem_items or [])]), **wx))
     t = wx.get("temp_c")
     if t is not None and felt in OK_FELT:
         with conn() as c:
@@ -309,11 +316,52 @@ def similar_outfits(temp_c, within_c=3.5, limit=3):
     with conn() as c:
         rows = _rows(c, "SELECT * FROM outfits WHERE temp_c BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT ?",
                      (temp_c - within_c, temp_c + within_c, limit))
-    for r in rows: r["items"] = json.loads(r["items"])
+    for r in rows: r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
     return rows
 
 def list_outfits(limit=20):
     with conn() as c:
         rows = _rows(c, "SELECT * FROM outfits ORDER BY date DESC, id DESC LIMIT ?", (int(limit),))
-    for r in rows: r["items"] = json.loads(r["items"])
+    for r in rows: r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
     return rows
+
+
+def relearn_wardrobe_ranges():
+    """Recompute each item's range from all outfits that felt fine (problem items excluded).
+    Items never worn in such an outfit keep whatever range they have (e.g. set by hand)."""
+    seen = {}
+    with conn() as c:
+        for o in c.execute("SELECT * FROM outfits WHERE temp_c IS NOT NULL"):
+            if o["felt"] not in OK_FELT: continue
+            skip = {x.lower() for x in json.loads(o["problem_items"] or "[]")}
+            for n in json.loads(o["items"]):
+                if n.lower() in skip: continue
+                lo, hi = seen.get(n.lower(), (o["temp_c"], o["temp_c"]))
+                seen[n.lower()] = (min(lo, o["temp_c"]), max(hi, o["temp_c"]))
+        changed = 0
+        for w in c.execute("SELECT * FROM wardrobe").fetchall():
+            if w["name"].lower() in seen:
+                lo, hi = seen[w["name"].lower()]
+                if (w["min_c"], w["max_c"]) != (lo, hi):
+                    c.execute("UPDATE wardrobe SET min_c=?, max_c=?, updated_at=? WHERE id=?", (lo, hi, now(), w["id"])); changed += 1
+    return {"items_updated": changed}
+
+def rename_wardrobe_item(id, new_name):
+    """Rename an item and the same name in every logged outfit."""
+    new_name = str(new_name).strip()[:60]
+    if not new_name: raise ValueError("new_name required")
+    with conn() as c:
+        w = c.execute("SELECT * FROM wardrobe WHERE id=?", (id,)).fetchone()
+        if not w: raise ValueError("no such item")
+        old = w["name"]
+        if c.execute("SELECT 1 FROM wardrobe WHERE lower(name)=lower(?) AND id!=?", (new_name, id)).fetchone():
+            raise ValueError(f"another item is already called {new_name}; merge by renaming outfits then deleting one")
+        c.execute("INSERT INTO audit(at,action,tbl,row_id,before) VALUES(?,?,?,?,?)", (now(), "rename", "wardrobe", id, json.dumps(dict(w))))
+        c.execute("UPDATE wardrobe SET name=?, updated_at=? WHERE id=?", (new_name, now(), id))
+        n = 0
+        for o in c.execute("SELECT id, items, problem_items FROM outfits").fetchall():
+            items = json.loads(o["items"]); probs = json.loads(o["problem_items"] or "[]")
+            sub = lambda L: [new_name if x.lower() == old.lower() else x for x in L]
+            if sub(items) != items or sub(probs) != probs:
+                c.execute("UPDATE outfits SET items=?, problem_items=? WHERE id=?", (json.dumps(sub(items)), json.dumps(sub(probs)), o["id"])); n += 1
+    return {"renamed": old, "to": new_name, "outfits_updated": n}
