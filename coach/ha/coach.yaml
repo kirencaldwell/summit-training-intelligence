@@ -12,7 +12,21 @@ input_number:
     mode: box
     unit_of_measurement: kg
 
+input_text:
+  coach_food:
+    name: What did you eat?
+    max: 255
+
 rest_command:
+  coach_log_food:
+    url: "http://minipc:8790/api/eat"
+    method: POST
+    timeout: 120
+    headers:
+      Authorization: !secret coach_token
+      Content-Type: application/json
+    payload: '{"text": {{ states("input_text.coach_food") | tojson }} }'
+
   coach_log_weight:
     url: "http://minipc:8790/api/weight"          # or http://100.68.87.29:8790/api/weight
     method: POST
@@ -33,6 +47,19 @@ sensor:
     json_attributes: [mean_last_7d, slope_kg_per_week, meals_logged]
 
 script:
+  coach_log_food:
+    alias: Log food
+    sequence:
+      - action: rest_command.coach_log_food
+        response_variable: r
+      - action: input_text.set_value
+        target: { entity_id: input_text.coach_food }
+        data: { value: "" }
+      - action: notify.notify          # change to notify.mobile_app_<your_pixel>
+        data:
+          message: >-
+            {% if r.status == 200 %}Logged (estimates): {{ r.content.saved | map(attribute='description') | join('; ') }}
+            = {{ r.content.meal_totals.kcal | round }} kcal so far today. Undo on the coach page.{% else %}Not logged: {{ r.content.error | default(r.status) }}{% endif %}
   coach_log_weight:
     alias: Log weight
     sequence:
@@ -64,6 +91,10 @@ automation:
 #   - entity: sensor.coach_today
 #     name: Weight today
 #   - entity: input_number.coach_weight_kg
+#   - entity: input_text.coach_food
+#   - type: button
+#     name: Log food
+#     tap_action: { action: call-service, service: script.coach_log_food }
 #   - type: button
 #     name: Log weight
 #     tap_action: { action: call-service, service: script.coach_log_weight }

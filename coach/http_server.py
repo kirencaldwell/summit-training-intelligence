@@ -4,7 +4,7 @@
 Bind to the tailnet address only (COACH_BIND). API calls need `Authorization: Bearer <token>`;
 token lives in ~/coach-data/token (created on first run, mode 600).
 """
-import json, os, secrets, sys
+import json, os, re, secrets, shutil, subprocess, sys, tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import store
 
@@ -20,6 +20,40 @@ def load_token():
     return open(TOKEN_PATH).read().strip()
 TOKEN = load_token()
 
+CLAUDE = os.environ.get("CLAUDE_BIN") or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+PROMPT = """You estimate the nutrition of food an athlete just described. Reply with ONLY a JSON object, no prose:
+{"meals":[{"description":"short name incl. portion","kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"basis":"estimate","confidence":"low|medium|high"}]}
+One entry per distinct food or drink worth tracking (a coffee with a splash of milk can be merged into the meal). Use typical portions when none are given and say so in the description. If the athlete states numbers, use them. basis is "label" only if they say the numbers came from a label. Never refuse; if unsure, give your best estimate with confidence "low".
+Athlete's description:
+"""
+
+def interpret_food(text):
+    """Ask Claude Code (headless, no tools, neutral folder) to estimate; the answer is only ever parsed as data."""
+    text = (text or "").strip()
+    if not text or len(text) > 1500: raise ValueError("describe the food in 1-1500 characters")
+    cmd = [CLAUDE, "-p", PROMPT + text, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
+    if os.environ.get("COACH_MODEL"): cmd += ["--model", os.environ["COACH_MODEL"]]
+    with tempfile.TemporaryDirectory() as cwd:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0: raise ValueError(f"Claude Code failed: {(r.stderr or r.stdout).strip()[:200]}")
+    m = re.search(r"\{.*\}", r.stdout, re.S)
+    if not m: raise ValueError("could not read an estimate from the reply")
+    meals = json.loads(m.group(0)).get("meals")
+    if not isinstance(meals, list) or not 1 <= len(meals) <= 8: raise ValueError("unexpected estimate shape")
+    return meals
+
+def log_food_text(text, date=None, time=None):
+    saved = []
+    try:
+        for m in interpret_food(text):
+            basis = m.get("basis") if m.get("basis") in ("estimate", "label") else "estimate"
+            saved.append(store.log_meal(str(m["description"])[:200], date, time, m.get("kcal"), m.get("protein_g"),
+                m.get("carbs_g"), m.get("fat_g"), basis, m.get("confidence"), raw=text, source="http-text"))
+    except Exception:
+        for row in saved: store.delete_entry("meals", row["id"])  # all or nothing
+        raise
+    return saved
+
 def summary():
     d = store.get_day()
     w = d["weight"][-1]["kg"] if d["weight"] else None
@@ -33,7 +67,9 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width,initial
 button{background:#2a6;color:#fff;border:0;border-radius:6px}h2{margin:1.2rem 0 .2rem}#s{color:#555}#m{min-height:1.4em}</style>
 <h1>Coach log</h1><p id=s>…</p><p id=m></p>
 <h2>Weight (kg)</h2><input id=kg type=number step=0.1 inputmode=decimal><button onclick="send('weight',{kg:+kg.value})">Log weight</button>
-<h2>Meal</h2><input id=md placeholder="what you ate"><input id=mk type=number inputmode=numeric placeholder="kcal (optional)">
+<h2>What did you eat?</h2><textarea id=et rows=2 placeholder="e.g. two eggs, toast with butter, coffee with milk"></textarea>
+<button id=eb onclick="eat()">Estimate &amp; log</button><div id=er></div>
+<h2>Meal (manual)</h2><input id=md placeholder="what you ate"><input id=mk type=number inputmode=numeric placeholder="kcal (optional)">
 <button onclick="send('meal',{description:md.value,kcal:mk.value?+mk.value:null})">Log meal</button>
 <h2>Note</h2><textarea id=nt rows=2></textarea><button onclick="send('note',{text:nt.value})">Save note</button>
 <script>
@@ -42,6 +78,11 @@ async function api(p,b){const r=await fetch('/api/'+p,{method:b?'POST':'GET',hea
  if(r.status==401){localStorage.removeItem('ct');throw 'Bad token - reload'}const j=await r.json();if(!r.ok)throw j.error;return j}
 async function load(){try{const j=await api('today');s.textContent=(j.weight_today_kg?'Today: '+j.weight_today_kg+' kg':'No weight today')+(j.mean_last_7d?' · 7d avg '+j.mean_last_7d:'')+' · '+j.meals_logged+' meals'}catch(e){s.textContent=e}}
 async function send(p,b){m.textContent='…';try{await api(p,b);m.textContent='Saved';load()}catch(e){m.textContent='Error: '+e}}
+async function eat(){if(!et.value.trim())return;eb.disabled=true;er.textContent='Estimating… (up to a minute)';
+ try{const j=await api('eat',{text:et.value});et.value='';er.innerHTML='';
+  for(const r of j.saved){const d=document.createElement('div');d.textContent=r.description+' · ~'+Math.round(r.kcal)+' kcal, '+Math.round(r.protein_g||0)+' g protein ('+(r.confidence||'?')+' confidence, estimate) ';
+   const u=document.createElement('button');u.textContent='Undo';u.style.width='auto';u.onclick=async()=>{await api('undo',{id:r.id});d.remove();load()};d.append(u);er.append(d)}
+  load()}catch(e){er.textContent='Error: '+e}eb.disabled=false}
 load();
 </script>"""
 
@@ -67,6 +108,11 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/weight": out = store.log_weight(b["kg"], b.get("date"), source="http")
             elif self.path == "/api/meal": out = store.log_meal(b["description"], b.get("date"), b.get("time"), b.get("kcal"),
                     b.get("protein_g"), b.get("carbs_g"), b.get("fat_g"), source="http")
+            elif self.path == "/api/eat":
+                rows = log_food_text(b["text"], b.get("date"), b.get("time"))
+                return self._send(200, {"saved": rows, **summary()})
+            elif self.path == "/api/undo":
+                out = store.delete_entry("meals", int(b["id"]))
             elif self.path == "/api/note": out = store.add_note(b["text"], b.get("date"), b.get("kind"), source="http")
             else: return self._send(404, {"error": "not found"})
             self._send(200, {"saved": out, **summary()})
