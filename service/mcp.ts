@@ -7,6 +7,7 @@ import { syncMorningState } from '../src/lib/sharedState';
 import { dataService } from '../src/lib/supabase';
 import { goalProgress } from '../src/lib/trainingLog';
 import { calculatePMC, resolveTss } from '../src/lib/trainingMath';
+import { evaluateMetric, isKneeFlare, metricUnit, metricValueAt, stableId, withBaselines, type MetricContext, type TrackingMetric } from '../src/lib/trackingMetrics';
 import { addDaysToDateOnly, getLocalDateString, getWeekStartDate } from '../src/lib/trainingSessions';
 import { buildWeekBudget, defaultCheckIn, readDayNote, type CheckIn } from '../src/lib/weekBudget';
 import { athleteZones } from '../src/lib/zones';
@@ -301,6 +302,73 @@ const tools: Tool[] = [
       if (!settings?.intervals_api_key) throw new Error('No intervals.icu key is saved on the account: add it in the app.');
       const r = await syncFromIntervals({ apiKey: settings.intervals_api_key, oldest: addDaysToDateOnly(getLocalDateString(), -(Number(a.days) || 7)) });
       return { listed: r.listed, imported: r.imported.map((x) => ({ id: x.id, date: x.start_date.slice(0, 10), title: x.title })), updated: r.updated.length, already_have: r.alreadyHave, failed: r.failed };
+    },
+  },
+  {
+    name: 'set_goal_metrics',
+    description: 'Replace a goal\'s tracked metrics (its weekly contract). Each metric: { name, why, kind, target, target_date, ... }. kinds: weekly_sessions (count per week; sports?, min_minutes?, min_tss? to count only strength sessions, long rides or quality bike sessions), days_since_flare (days without a knee flare, counted from the last activity rated knee>0 or tagged "knee-flare"), weekly_volume and long_effort (measure hours|miles|vert_ft|tss; sports?), best_power (duration_seconds 300|1200|3600), fitness_ctl, plan_adherence. Progress is measured from the value today. Pass an empty list to clear.',
+    input: obj({ id: { type: 'string' }, metrics: { type: 'array', items: { type: 'object' } } }, ['id', 'metrics']),
+    run: async (a) => {
+      const goal = (await dataService.getGoals()).find((g) => g.id === a.id);
+      if (!goal) throw new Error('No goal with that id.');
+      const kinds = ['weekly_volume', 'long_effort', 'best_power', 'fitness_ctl', 'plan_adherence', 'weekly_sessions', 'days_since_flare'];
+      const raw: TrackingMetric[] = (a.metrics as Args[]).map((m, i) => {
+        if (!kinds.includes(m.kind)) throw new Error(`metric ${i + 1}: kind must be one of ${kinds.join(', ')}`);
+        if (!(typeof m.name === 'string' && m.name.trim())) throw new Error(`metric ${i + 1}: name is required`);
+        if (!(typeof m.target === 'number' && m.target > 0)) throw new Error(`metric ${i + 1}: target must be a positive number`);
+        if (!isDate(m.target_date)) throw new Error(`metric ${i + 1}: target_date must be YYYY-MM-DD`);
+        if ((m.kind === 'weekly_volume' || m.kind === 'long_effort') && !['hours', 'miles', 'vert_ft', 'tss'].includes(m.measure)) throw new Error(`metric ${i + 1}: measure is required`);
+        if (m.kind === 'best_power' && ![300, 1200, 3600].includes(m.duration_seconds)) throw new Error(`metric ${i + 1}: duration_seconds must be 300, 1200 or 3600`);
+        const sports = Array.isArray(m.sports) ? m.sports.filter((x: string) => (SPORTS as readonly string[]).includes(x)) : [];
+        const metric: TrackingMetric = {
+          id: '', name: m.name.trim().slice(0, 80), why: String(m.why ?? '').slice(0, 220), kind: m.kind, target: m.target, target_date: m.target_date,
+          ...(m.measure ? { measure: m.measure } : {}), ...(sports.length ? { sports } : {}), ...(m.duration_seconds ? { duration_seconds: m.duration_seconds } : {}),
+          ...(m.min_minutes ? { min_minutes: Number(m.min_minutes) } : {}), ...(m.min_tss ? { min_tss: Number(m.min_tss) } : {}),
+        };
+        metric.id = stableId(goal.id, metric);
+        return metric;
+      });
+      if (new Set(raw.map((m) => m.id)).size !== raw.length) throw new Error('Two metrics measure the same thing; merge them.');
+      const { activities, profile, pmc, lp } = await load();
+      const sessions = await dataService.getTrainingSessions();
+      const ctx: MetricContext = { activities, sessions, pmc, profile, loadProfile: lp, today: getLocalDateString() };
+      const metrics = withBaselines(raw, ctx);
+      const { synced } = await dataService.saveGoalMetrics(goal.id, metrics);
+      return { goal: goal.name, synced, metrics: metrics.map((m) => ({ id: m.id, name: m.name, kind: m.kind, target: m.target, unit: metricUnit(m), start_value: m.start_value, target_date: m.target_date })) };
+    },
+  },
+  {
+    name: 'get_weekly_review',
+    description: 'Review one finished week against the goals, computed by software: actual TSS and CTL, sessions planned and completed, each goal\'s weekly-contract metrics (value that week vs target), knee flares and days since the last one, CTL against the phase path, and milestones due or overdue. Use it to decide whether to repeat, hold or adjust the next week; a miss changes the next week and is never made up.',
+    input: obj({ week_start: { ...DATE, description: 'Monday of the week; default is last week' } }),
+    run: async (a) => {
+      const today = getLocalDateString();
+      const start = isDate(a.week_start) ? a.week_start : addDaysToDateOnly(getWeekStartDate(today), -7);
+      const end = addDaysToDateOnly(start, 6);
+      const asOf = end > today ? today : end;
+      const { activities, profile, pmc, lp } = await load();
+      const [goals, sessions] = await Promise.all([dataService.getGoals(), dataService.getTrainingSessions()]);
+      const ctx: MetricContext = { activities, sessions, pmc, profile, loadProfile: lp, today };
+      const day = (x: Activity) => x.start_date.slice(0, 10);
+      const inWeek = activities.filter((x) => day(x) >= start && day(x) <= end);
+      const planned = sessions.filter((x) => x.session_date >= start && x.session_date <= end && x.status !== 'DECLINED');
+      const ctlAt = (d: string) => { let v: number | undefined; for (const p of pmc) { if (p.date <= d) v = p.ctl; else break; } return v; };
+      const flares = inWeek.filter(isKneeFlare).map((x) => ({ date: day(x), title: x.title }));
+      return {
+        week: { start, end, finished: end < today },
+        actual: { activities: inWeek.length, tss: Math.round(inWeek.reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ctl_start: round(ctlAt(addDaysToDateOnly(start, -1)) ?? 0), ctl_end: round(ctlAt(asOf) ?? 0) },
+        sessions: { planned: planned.length, completed: planned.filter((x) => x.status === 'COMPLETED').length, planned_tss: planned.reduce((t, x) => t + (x.target_tss ?? 0), 0), not_done: planned.filter((x) => x.status !== 'COMPLETED').map((x) => ({ date: x.session_date, title: x.title })) },
+        knee_flares: flares,
+        goals: goals.filter((g) => g.status === 'ACTIVE').map((g) => {
+          const p = goalProgress(g, pmc, today);
+          return {
+            id: g.id, name: g.name,
+            phase_ctl: { ctl_now: p.actualCtl && round(p.actualCtl), ctl_expected: p.expectedCtl && round(p.expectedCtl), next_target: p.nextTarget ?? null, status: p.status },
+            contract: (g.tracking_metrics ?? []).map((m) => { const v = metricValueAt(m, asOf, ctx); const e = evaluateMetric(m, ctx); return { name: m.name, value_that_week: v === undefined ? null : round(v), target: m.target, unit: metricUnit(m), hit: v === undefined ? null : v >= m.target, trend: e.status }; }),
+            milestones_due: (g.milestones ?? []).filter((m) => !m.completed && m.target_date && m.target_date <= addDaysToDateOnly(today, 14)).map((m) => ({ title: m.title, target_date: m.target_date, overdue: m.target_date! < today })),
+          };
+        }),
+      };
     },
   },
 ];
