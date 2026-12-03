@@ -1,6 +1,6 @@
 import { useIsDesktop } from '../lib/useMediaQuery';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Flag, Sparkles, CheckCircle2, Circle } from 'lucide-react';
+import { Flag, CheckCircle2, Circle } from 'lucide-react';
 import type { Activity, AthleteProfile, Goal, PeriodizationPhase, TrainingSession } from '../types';
 import { evaluateMetric, summarizeMetrics, type MetricContext, type TrackingMetric } from '../lib/trackingMetrics';
 import type { MunterParams } from '../lib/munter';
@@ -13,15 +13,12 @@ interface LongTermPlanProps {
   goals: Goal[];
   /** Current fitness (CTL), to compare with each phase's target */
   currentCtl?: number;
-  onPlanWithCoach?: (goal: Goal) => void;
   /** Needed for the weekly progress metrics under each goal */
   activities?: Activity[];
   sessions?: TrainingSession[];
   profile?: AthleteProfile;
-  onSuggestMetrics?: (goalId: string) => Promise<TrackingMetric[]>;
   onSaveMetrics?: (goalId: string, metrics: TrackingMetric[]) => Promise<{ synced: boolean }>;
   /** Sets up metrics for every active goal that has none, measured from when its plan began */
-  onBackfillMetrics?: () => Promise<{ goal: string; count?: number; synced?: boolean; error?: string }[]>;
 }
 
 interface PlacedPhase extends PeriodizationPhase {
@@ -56,12 +53,10 @@ function placePhases(goal: Goal, today: string): PlacedPhase[] {
 
 const PHASE_COLORS = ['#38BDF8', '#34D399', '#FBBF24', '#F97316', '#F43F5E', '#A78BFA'];
 
-export const LongTermPlan: React.FC<LongTermPlanProps> = ({ goals, currentCtl, onPlanWithCoach, activities, sessions, profile, onSuggestMetrics, onSaveMetrics, onBackfillMetrics }) => {
+export const LongTermPlan: React.FC<LongTermPlanProps> = ({ goals, currentCtl, activities, sessions, profile, onSaveMetrics }) => {
   // On a phone only one goal is open at a time (the first, to start with); the desktop layout shows every goal in full
   const [openGoal, setOpenGoal] = useState<string | null | undefined>(undefined);
   const desktop = useIsDesktop();
-  const [backfilling, setBackfilling] = useState(false);
-  const [backfillResults, setBackfillResults] = useState<{ goal: string; count?: number; synced?: boolean; error?: string }[] | null>(null);
   const today = getLocalDateString();
   const active = goals
     .filter((g) => g.status === 'ACTIVE')
@@ -100,50 +95,8 @@ export const LongTermPlan: React.FC<LongTermPlanProps> = ({ goals, currentCtl, o
     );
   }
 
-  const missing = active.filter((g) => !(g.tracking_metrics?.length));
-  const runBackfill = async () => {
-    if (!onBackfillMetrics) return;
-    setBackfilling(true);
-    setBackfillResults(null);
-    try {
-      setBackfillResults(await onBackfillMetrics());
-    } finally {
-      setBackfilling(false);
-    }
-  };
-
   return (
     <div className="space-y-4">
-      {onBackfillMetrics && (missing.length > 0 || backfillResults) && (
-        <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3 space-y-2">
-          {missing.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-slate-300">
-                {missing.length} of your {active.length} {active.length === 1 ? 'goal has' : 'goals have'} no progress metrics yet. The coach can set them all up now, measured from when each plan began so what you have already done counts.
-              </p>
-              <button
-                type="button"
-                disabled={backfilling}
-                onClick={() => void runBackfill()}
-                className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50"
-              >
-                <Sparkles className={`w-3.5 h-3.5 ${backfilling ? 'animate-pulse' : ''}`} />
-                {backfilling ? 'Setting up…' : `Set up metrics for ${missing.length === 1 ? 'this goal' : `all ${missing.length} goals`}`}
-              </button>
-            </div>
-          )}
-          {backfillResults && (
-            <ul role="status" className="space-y-0.5 text-xs">
-              {backfillResults.map((r, i) => (
-                <li key={i} className={r.error ? 'text-rose-300' : 'text-emerald-300'}>
-                  {r.error ? `${r.goal}: ${r.error}` : `${r.goal}: ${r.count} ${r.count === 1 ? 'metric' : 'metrics'} set up${r.synced === false ? ' (saved on this device only until the database is updated)' : ''}`}
-                </li>
-              ))}
-              <li className="text-slate-500">Each can be removed, or replaced with new suggestions, from its goal below.</li>
-            </ul>
-          )}
-        </div>
-      )}
       {active.map((goal) => {
         const phases = placePhases(goal, today);
         const totalWeeks = phases.reduce((s, p) => s + Math.max(0, p.weeks), 0);
@@ -197,12 +150,7 @@ export const LongTermPlan: React.FC<LongTermPlanProps> = ({ goals, currentCtl, o
 
             {phases.length === 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-white/10 px-3 py-3">
-                <p className="text-xs text-slate-400">No phase plan for this goal yet.</p>
-                {onPlanWithCoach && (
-                  <button onClick={() => onPlanWithCoach(goal)} className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20">
-                    <Sparkles className="w-3.5 h-3.5" /> Plan with the coach
-                  </button>
-                )}
+                <p className="text-xs text-slate-400">No phase plan for this goal yet. Ask Claude to set one up.</p>
               </div>
             ) : (
               <>
@@ -281,8 +229,8 @@ export const LongTermPlan: React.FC<LongTermPlanProps> = ({ goals, currentCtl, o
                 </ul>
               </div>
             )}
-            {onSuggestMetrics && onSaveMetrics && activities && sessions && profile && (
-              <GoalMetrics goal={goal} activities={activities} sessions={sessions} profile={profile} onSuggest={onSuggestMetrics} onSave={onSaveMetrics} />
+            {onSaveMetrics && activities && sessions && profile && (
+              <GoalMetrics goal={goal} activities={activities} sessions={sessions} profile={profile} onSave={onSaveMetrics} />
             )}
             </div>
           </article>

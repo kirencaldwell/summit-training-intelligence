@@ -64,7 +64,7 @@ function goalFields(a: Args): Partial<Goal> {
   if (a.target_date === null) out.target_date = undefined;
   else if (a.target_date !== undefined) { if (!isDate(a.target_date)) throw new Error('target_date must be YYYY-MM-DD'); out.target_date = a.target_date; }
   if (a.priority !== undefined) { if (!['A_RACE', 'B_RACE', 'TRAINING_MILESTONE'].includes(a.priority)) throw new Error('priority must be A_RACE, B_RACE or TRAINING_MILESTONE'); out.priority = a.priority; }
-  if (a.status !== undefined) { if (!['ACTIVE', 'COMPLETED', 'ABANDONED'].includes(a.status)) throw new Error('status must be ACTIVE, COMPLETED or ABANDONED'); out.status = a.status; }
+  if (a.status !== undefined) { if (!['ACTIVE', 'COMPLETED', 'DEPRIORITIZED'].includes(a.status)) throw new Error('status must be ACTIVE, COMPLETED or DEPRIORITIZED'); out.status = a.status; }
   if (Array.isArray(a.phases)) out.periodization_phases = a.phases.map((p: Args) => ({ name: String(p.name), focus: String(p.focus ?? ''), weeks: Number(p.weeks), target_ctl: p.target_ctl === undefined ? undefined : Number(p.target_ctl) }));
   if (Array.isArray(a.milestones)) out.milestones = a.milestones.map((m: Args) => ({ title: String(m.title), target_date: m.target_date, target_metric: m.target_metric, completed: Boolean(m.completed) }));
   return out;
@@ -162,7 +162,7 @@ const tools: Tool[] = [
     },
   },
   {
-    name: 'list_goals', description: 'All goals with ids (active, completed and abandoned).', input: obj({ status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'ABANDONED'] } }),
+    name: 'list_goals', description: 'All goals with ids (active, completed and abandoned).', input: obj({ status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'DEPRIORITIZED'] } }),
     run: async (a) => (await dataService.getGoals()).filter((g) => !a.status || g.status === a.status).map(goalOut),
   },
   {
@@ -181,7 +181,7 @@ const tools: Tool[] = [
     name: 'update_goal', description: 'Change a goal: dates, priority, status, notes, phases, milestones (mark one completed to record progress). Pass target_date null to clear the date.',
     input: obj({
       id: { type: 'string' }, name: { type: 'string' }, objective_summary: { type: 'string' }, sport_type: { type: 'string' }, target_date: { type: ['string', 'null'] },
-      priority: { type: 'string', enum: ['A_RACE', 'B_RACE', 'TRAINING_MILESTONE'] }, status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'ABANDONED'] },
+      priority: { type: 'string', enum: ['A_RACE', 'B_RACE', 'TRAINING_MILESTONE'] }, status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'DEPRIORITIZED'] },
       notes: { type: 'string' }, phases: { type: 'array', items: { type: 'object' } }, milestones: { type: 'array', items: { type: 'object' } },
     }, ['id']),
     run: async (a) => { const g = await dataService.updateGoal(String(a.id), goalFields(a)); if (!g) throw new Error('No goal with that id.'); return goalOut(g); },
@@ -191,7 +191,7 @@ const tools: Tool[] = [
     run: async (a) => { const g = await dataService.completeGoal(String(a.id), String(a.debrief)); if (!g) throw new Error('No goal with that id.'); return goalOut(g); },
   },
   {
-    name: 'delete_goal', description: 'Permanently delete a goal. Prefer update_goal status ABANDONED unless the athlete asked for deletion.', input: obj({ id: { type: 'string' } }, ['id']),
+    name: 'delete_goal', description: 'Permanently delete a goal. Prefer update_goal status DEPRIORITIZED (kept in history, out of planning) unless the athlete asked for deletion.', input: obj({ id: { type: 'string' } }, ['id']),
     run: async (a) => ({ deleted: await dataService.deleteGoal(String(a.id)) }),
   },
   {
@@ -224,11 +224,12 @@ const tools: Tool[] = [
   },
   {
     name: 'complete_session', description: 'Mark a session done by linking the activity ids that did it (from list_activities). Optionally save notes on how it went.',
-    input: obj({ id: { type: 'string' }, activity_ids: { type: 'array', items: { type: 'string' } }, notes: { type: 'string' } }, ['id', 'activity_ids']),
+    input: obj({ id: { type: 'string' }, activity_ids: { type: 'array', items: { type: 'string' } }, notes: { type: 'string' }, assessment: { type: 'string', description: 'Your written assessment of the session; shown on the completed session in the app' } }, ['id', 'activity_ids']),
     run: async (a) => {
       const done = await dataService.completeTrainingSession(String(a.id), a.activity_ids.map(String));
       const withNotes = typeof a.notes === 'string' ? await dataService.saveSessionNotes(String(a.id), a.notes) : done;
-      return briefSession(withNotes.session);
+      const withAssessment = typeof a.assessment === 'string' && a.assessment.trim() ? await dataService.saveSessionAssessment(String(a.id), a.assessment.trim().slice(0, 6000)) : withNotes;
+      return briefSession(withAssessment.session);
     },
   },
   {
@@ -264,14 +265,15 @@ const tools: Tool[] = [
     },
   },
   {
-    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags. Never fill a rating in yourself.',
-    input: obj({ id: { type: 'string' }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } }, ['id']),
+    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags, and your written assessment. Never fill a rating in yourself.',
+    input: obj({ id: { type: 'string' }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, assessment: { type: 'string', description: 'Your written assessment of how this activity fits the plan and goals; shown in the app\'s activity view' } }, ['id']),
     run: async (a) => {
       const u: Partial<Activity> = {};
       if (a.knee !== undefined) u.knee_discomfort_level = a.knee === null ? (null as unknown as undefined) : Number(a.knee);
       if (a.rpe !== undefined) u.perceived_exertion = a.rpe === null ? (null as unknown as undefined) : Number(a.rpe);
       if (typeof a.notes === 'string') u.effort_notes = a.notes;
       if (Array.isArray(a.tags)) u.tags = a.tags.map(String);
+      if (typeof a.assessment === 'string' && a.assessment.trim()) { u.coach_assessment = a.assessment.trim().slice(0, 6000); u.coach_assessment_at = new Date().toISOString(); }
       const { lp } = await load();
       return briefActivity(await dataService.updateActivity(String(a.id), u), lp);
     },

@@ -19,10 +19,7 @@ import { ElevationCheckRow, type ElevationChange } from './ElevationCheck';
 interface ActivityDetailModalProps {
   activity: Activity | null;
   onClose: () => void;
-  onAssess?: (activity: Activity) => void;
   onApplyElevation?: (changes: ElevationChange[]) => Promise<void>;
-  isAssessing?: boolean;
-  assessmentError?: string;
   /** Deletes the activity (the app confirms first and closes this view) */
   onDelete?: (activity: Activity) => Promise<void>;
   onUpdate?: (
@@ -293,11 +290,8 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({ activi
 const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'> & { activity: Activity }> = ({
   activity,
   onClose,
-  onAssess,
   onApplyElevation,
   onDelete,
-  isAssessing = false,
-  assessmentError,
   onUpdate,
   allTags = [],
   profile,
@@ -496,40 +490,20 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
 
         <ElevationCheckRow key={`${activity.id}-${activity.total_elevation_gain_m}`} activity={activity} onApply={onApplyElevation} />
 
-        {/* AI Coach Assessment (saved with the activity) */}
-        <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
+        {/* The coach's assessment, written through the coach and saved with the activity */}
+        {activity.coach_assessment && (
+          <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 space-y-3">
             <h3 className="text-sm font-semibold text-cyan-300 flex items-center">
               <Bot className="w-4 h-4 mr-1.5" /> Coach Assessment
             </h3>
-            {onAssess && (
-              <button
-                onClick={() => onAssess(activity)}
-                disabled={isAssessing}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-semibold disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isAssessing ? 'animate-spin' : ''}`} />
-                {isAssessing ? 'Assessing…' : activity.coach_assessment ? 'Regenerate' : 'Generate assessment'}
-              </button>
+            <AssessmentText text={activity.coach_assessment} />
+            {activity.coach_assessment_at && (
+              <p className="text-[10px] text-slate-500">
+                Written {new Date(activity.coach_assessment_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </p>
             )}
           </div>
-
-          {activity.coach_assessment ? (
-            <>
-              <AssessmentText text={activity.coach_assessment} />
-              {activity.coach_assessment_at && (
-                <p className="text-[10px] text-slate-500">
-                  Generated {new Date(activity.coach_assessment_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
-                </p>
-              )}
-            </>
-          ) : isAssessing ? (
-            <p className="text-xs text-slate-400">Your coach is reviewing this activity against your plan and goals…</p>
-          ) : (
-            <p className="text-xs text-slate-400">No assessment yet. Generate one to see how this fits your accepted plan and goals.</p>
-          )}
-          {assessmentError && <p className="text-xs text-rose-400">{assessmentError}</p>}
-        </div>
+        )}
 
         {/* Interactive Leaflet GPS Map */}
         <div>

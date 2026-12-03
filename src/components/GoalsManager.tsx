@@ -11,7 +11,6 @@ interface GoalsManagerProps {
   onCompleteGoal: (goalId: string, debriefNotes: string) => void;
   onDeleteGoal: (goalId: string) => void;
   /** Open the coach chat focused on this goal, optionally with a prompt prefilled */
-  onDiscussGoal?: (goal: Goal, prompt?: string) => void;
 }
 
 interface PhaseDraft {
@@ -35,7 +34,6 @@ export const GoalsManager: React.FC<GoalsManagerProps> = ({
   onUpdateGoal,
   onCompleteGoal,
   onDeleteGoal,
-  onDiscussGoal,
 }) => {
   const [filterStatus, setFilterStatus] = useState<'ACTIVE' | 'COMPLETED' | 'ALL'>('ACTIVE');
 
@@ -428,32 +426,9 @@ export const GoalsManager: React.FC<GoalsManagerProps> = ({
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/5">
-                {onDiscussGoal && !isCompleted && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => onDiscussGoal(goal)}
-                      className="min-h-10 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-all"
-                      title="Discuss or replan this goal with the AI coach"
-                    >
-                      <Bot className="w-3.5 h-3.5" />
-                      <span><span className="md:hidden">Discuss with coach</span><span className="max-md:hidden">Discuss / Replan with Coach</span></span>
-                    </button>
-                    <button
-                      onClick={() => onDiscussGoal(goal, `Build next week's training plan specifically aligned with my goal: ${goal.name}`)}
-                      className="max-md:hidden min-h-10 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 text-xs font-semibold transition-all"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Plan Next Week</span>
-                    </button>
-                  </div>
-                )}
-
                 <details className="md:hidden relative ml-auto">
                   <summary aria-label="More actions" className="list-none cursor-pointer min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-white/10 text-slate-300 text-lg leading-none">⋯</summary>
                   <div className="absolute right-0 bottom-full mb-1 z-20 w-52 rounded-xl border border-white/10 bg-slate-900 p-1 shadow-xl">
-                    {onDiscussGoal && !isCompleted && (
-                      <button onClick={() => onDiscussGoal(goal, `Build next week's training plan specifically aligned with my goal: ${goal.name}`)} className="flex w-full min-h-10 items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-slate-200 hover:bg-white/5"><Sparkles className="w-3.5 h-3.5" /> Plan next week</button>
-                    )}
                     <button onClick={() => openEditGoal(goal)} className="flex w-full min-h-10 items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-slate-200 hover:bg-white/5"><Pencil className="w-3.5 h-3.5" /> Edit</button>
                     {!isCompleted && (
                       <button onClick={() => setDebriefModalGoal(goal)} className="flex w-full min-h-10 items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-emerald-300 hover:bg-white/5"><CheckCircle2 className="w-3.5 h-3.5" /> Mark completed</button>

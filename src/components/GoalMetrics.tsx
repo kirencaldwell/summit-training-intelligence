@@ -83,7 +83,7 @@ interface GoalMetricsProps {
   sessions: TrainingSession[];
   profile: AthleteProfile;
   /** Asks the coach for metrics and targets (validated, with starting values) */
-  onSuggest: (goalId: string) => Promise<TrackingMetric[]>;
+  onSuggest?: (goalId: string) => Promise<TrackingMetric[]>;
   onSave: (goalId: string, metrics: TrackingMetric[]) => Promise<{ synced: boolean }>;
 }
 
@@ -120,6 +120,7 @@ export const GoalMetrics: React.FC<GoalMetricsProps> = ({ goal, activities, sess
   };
 
   const suggest = async () => {
+    if (!onSuggest) return;
     setBusy('suggesting');
     setError('');
     setNotice('');
@@ -165,7 +166,7 @@ export const GoalMetrics: React.FC<GoalMetricsProps> = ({ goal, activities, sess
             </p>
           )}
         </div>
-        {!proposals && (
+        {!proposals && onSuggest && (
           <button
             type="button"
             disabled={busy !== null}

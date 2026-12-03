@@ -1,13 +1,11 @@
 import React, { useState } from 'react';
 import type { Activity, TrainingSession } from '../types';
-import { Sparkles, CalendarDays, Clock3, Trash2, Check, RotateCcw, Bot, RefreshCw, Link2 } from 'lucide-react';
+import { CalendarDays, Clock3, Trash2, Check, RotateCcw, Bot, Link2 } from 'lucide-react';
 import { SessionCompleteModal } from './SessionCompleteModal';
 import { getLocalDateString, getWeekStartDate } from '../lib/trainingSessions';
 import { AssessmentText } from './ActivityDetailModal';
 import { WorkoutCard } from './WorkoutCard';
-import { SessionEditor } from './SessionEditor';
 import { useMediaQuery } from '../lib/useMediaQuery';
-import type { SessionEdit } from '../lib/morningCheck';
 
 export type AppTab = 'dashboard' | 'goals' | 'activities' | 'training' | 'performance' | 'coach' | 'profile' | 'today';
 
@@ -21,11 +19,7 @@ export interface TrainingWeekSectionProps {
   onCompleteTrainingSession?: (id: string, activityIds: string[], notes: string) => Promise<{ synced: boolean }>;
   onReopenTrainingSession?: (id: string) => Promise<void>;
   /** Saves a coach-edited version of a planned session */
-  onEditTrainingSession?: (id: string, edit: SessionEdit) => Promise<void>;
   /** Asks the coach to assess a completed session from its linked activities; synced is false when it could only be kept on this device */
-  onAssessTrainingSession?: (id: string) => Promise<{ synced: boolean }>;
-  /** Opens the weekly check-in */
-  onPlanWeek?: () => void;
   /** Scores a completed session against its plan (software only); synced is false when it could only be kept on this device */
   onScoreTrainingSession?: (id: string) => Promise<{ synced: boolean }>;
   /** Sessions being scored right now */
@@ -45,10 +39,7 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
   onDeleteTrainingSessions,
   onCompleteTrainingSession,
   onReopenTrainingSession,
-  onAssessTrainingSession,
-  onEditTrainingSession,
   onScoreTrainingSession,
-  onPlanWeek,
   scoringSessionIds = [],
   variant = 'plan',
   allSessions,
@@ -57,7 +48,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
   const twoColumns = useMediaQuery('(min-width: 768px)');
   const [completing, setCompleting] = useState<TrainingSession | null>(null);
   const [sessionNotice, setSessionNotice] = useState('');
-  const [assessingSessionId, setAssessingSessionId] = useState<string | null>(null);
   const [assessErrors, setAssessErrors] = useState<Record<string, string>>({});
   // On a phone a card shows its essentials; the rest opens with Details (the desktop layout always shows everything)
   const [openIds, setOpenIds] = useState<string[]>([]);
@@ -74,19 +64,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
     }
   };
 
-  const assessSession = async (id: string) => {
-    if (!onAssessTrainingSession) return;
-    setAssessingSessionId(id);
-    setAssessErrors((prev) => ({ ...prev, [id]: '' }));
-    try {
-      const { synced } = await onAssessTrainingSession(id);
-      setSessionNotice(synced ? '' : 'The assessment is saved on this device only until the database is updated (run the latest supabase/schema.sql).');
-    } catch (err) {
-      setAssessErrors((prev) => ({ ...prev, [id]: err instanceof Error ? err.message : 'The assessment could not be generated.' }));
-    } finally {
-      setAssessingSessionId(null);
-    }
-  };
   // Deleting asks for a second click: either one session (by id) or everything not yet completed
   const [confirmDelete, setConfirmDelete] = useState<string | 'all' | null>(null);
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
@@ -150,7 +127,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
                   <p className="mt-2 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-xs text-slate-300"><span className="font-semibold text-slate-200">Your notes: </span>{session.completion_notes}</p>
                 )}
           {session.status !== 'COMPLETED' && <WorkoutCard session={session} />}
-          {session.status !== 'COMPLETED' && onEditTrainingSession && <SessionEditor session={session} onApply={onEditTrainingSession} />}
           {session.status === 'COMPLETED' && (session.completed_activity_ids?.length ?? 0) > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {session.completed_activity_ids!.map((id) => {
@@ -168,9 +144,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
                 ) : null;
               })}
             </div>
-          )}
-          {session.status === 'COMPLETED' && (session.completed_activity_ids?.length ?? 0) === 0 && onAssessTrainingSession && (
-            <p className="mt-3 text-[11px] text-slate-500">Link the activities that did this session (Edit links) to get a coach assessment.</p>
           )}
           {session.status === 'COMPLETED' && (session.completed_activity_ids?.length ?? 0) > 0 && (
             <SessionScoreBlock
@@ -197,18 +170,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
             <span className="flex flex-wrap items-center gap-1">
               {session.status === 'COMPLETED' ? (
                 <>
-                  {onAssessTrainingSession && (
-                    <button
-                      type="button"
-                      disabled={assessingSessionId === session.id || (session.completed_activity_ids?.length ?? 0) === 0}
-                      onClick={() => void assessSession(session.id)}
-                      title={(session.completed_activity_ids?.length ?? 0) === 0 ? 'Link the activities that did this session to enable the assessment' : 'Ask the coach to assess this session from its linked activities'}
-                      className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      {session.coach_assessment ? <RefreshCw className={`w-3.5 h-3.5 ${assessingSessionId === session.id ? 'animate-spin' : ''}`} /> : <Bot className="w-3.5 h-3.5" />}
-                      {assessingSessionId === session.id ? 'Assessing…' : session.coach_assessment ? 'Regenerate assessment' : 'Generate assessment'}
-                    </button>
-                  )}
                   {onCompleteTrainingSession && (
                     <button
                       type="button"
@@ -312,15 +273,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
                 </button>
               )
             )}
-            {onPlanWeek && (
-              <button
-                type="button"
-                onClick={onPlanWeek}
-                className="inline-flex min-h-10 md:min-h-0 items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition-all"
-              >
-                <Sparkles className="w-3.5 h-3.5" /> Plan the week
-              </button>
-            )}
             <details className="md:hidden relative">
               <summary aria-label="More actions" className="list-none cursor-pointer min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-white/10 text-slate-300 text-lg leading-none">⋯</summary>
               <div className="absolute right-0 z-20 mt-1 w-52 rounded-xl border border-white/10 bg-slate-900 p-1 shadow-xl">
@@ -352,8 +304,6 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
               const { synced } = await onCompleteTrainingSession(doneId, ids, notes);
               setCompleting(null);
               setSessionNotice(synced ? '' : 'Marked complete. The activity links and notes are saved on this device only until the database is updated (run the latest supabase/schema.sql).');
-              // The coach's assessment follows by itself once there are activities to assess
-              if (ids.length > 0 && onAssessTrainingSession) void assessSession(doneId);
             }}
           />
         )}
@@ -396,7 +346,7 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
         ) : (
           <div className="rounded-lg border border-dashed border-white/10 px-4 py-5 text-sm text-slate-400">
             {variant === 'plan'
-              ? 'Nothing left to do this week. Plan the next one with "Plan the week", or see what you did in the training log below.'
+              ? 'Nothing left to do this week. Ask Claude to plan the next one, or see what you did in the training log below.'
               : 'No planned sessions this week.'}
           </div>
         )}

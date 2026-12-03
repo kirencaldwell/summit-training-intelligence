@@ -9,7 +9,7 @@ import type { LoadProfile } from './trainingMath';
  * facts the rest of the app uses (plan, load, goal pacing, tracked metrics). Each flag says what it noticed, with
  * the numbers, and what to do about it.
  */
-export type BriefAction = { kind: 'plan_week' } | { kind: 'tab'; tab: 'training' | 'goals' | 'activities' | 'performance'; label: string; /** id of the element to scroll to once the tab is open */ target?: string };
+export type BriefAction = { kind: 'tab'; tab: 'training' | 'goals' | 'activities' | 'performance'; label: string; /** id of the element to scroll to once the tab is open */ target?: string };
 
 export interface BriefFlag {
   id: string;
@@ -95,9 +95,9 @@ export function buildBrief({ sessions, activities, pmc, goals, loadProfile, metr
   const nextWeek = getNextTrainingWeekStartDate(new Date(`${today}T12:00:00`));
   const nextPlanned = plan.some((s) => s.week_start_date === nextWeek);
   if ((dow === 0 || dow >= 5) && !nextPlanned) {
-    flags.push({ id: `next-week-${nextWeek}`, level: 'warn', text: "Next week isn't planned yet. A two-minute check-in sets it up around your schedule.", action: { kind: 'plan_week' } });
+    flags.push({ id: `next-week-${nextWeek}`, level: 'warn', text: "Next week isn't planned yet. Ask Claude to plan it around your schedule." });
   } else if (!thisWeek.some((s) => s.session_date >= today && s.status === 'ACCEPTED') && dow >= 1 && dow <= 4 && thisWeek.length === 0) {
-    flags.push({ id: `week-empty-${weekStart}`, level: 'info', text: 'Nothing is planned for the rest of this week.', action: { kind: 'plan_week' } });
+    flags.push({ id: `week-empty-${weekStart}`, level: 'info', text: 'Nothing is planned for the rest of this week.' });
   }
 
   // Habits over the last weeks
@@ -106,7 +106,6 @@ export function buildBrief({ sessions, activities, pmc, goals, loadProfile, metr
     flags.push({
       id: 'adherence', level: 'warn',
       text: `Only ${adh.sessionsDone} of ${adh.sessionsDue} planned sessions were done over the last ${adh.weeks} weeks. A lighter plan you can keep beats a full one you cannot.`,
-      action: { kind: 'plan_week' },
     });
   }
 

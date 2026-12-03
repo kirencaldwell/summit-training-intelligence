@@ -1,12 +1,11 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import type { User } from '@supabase/supabase-js';
-import type { AICoachMessage, Activity, AthleteProfile, Goal, PMCDayPoint, PowerCurvePoint, ProposedPlanAction, TrainingSession, TrainingSessionStatus } from './types';
+import type { Activity, AthleteProfile, Goal, PMCDayPoint, PowerCurvePoint, TrainingSession } from './types';
 import { dataService, isSupabaseConfigured, supabase } from './lib/supabase';
-import type { GoalReadinessAssessment } from './lib/goalReadiness';
 import { installIntensityModel } from './lib/intensityModel';
 import { calculatePMC, calculatePowerCurve, calculateVAM, canImproveWithAi, hasPowerCurveData, tssFromIntensity } from './lib/trainingMath';
-import { addDaysToDateOnly, getCurrentTrainingWeekStartDate, getLocalDateString } from './lib/trainingSessions';
-import { addFindings, addNote, EMPTY_MEMORY, parseStructuredAssessment, type CoachMemory } from './lib/coachMemory';
+import { getCurrentTrainingWeekStartDate, getLocalDateString } from './lib/trainingSessions';
+import { addNote, EMPTY_MEMORY, type CoachMemory } from './lib/coachMemory';
 import { CoachMemoryContext } from './components/CoachMemoryContext';
 import { Navbar } from './components/Navbar';
 import { DashboardOverview } from './components/DashboardOverview';
@@ -17,16 +16,13 @@ import { buildRoute, parseRoute } from './lib/route';
 import { TravelPaceView } from './components/TravelPaceView';
 import { TrainingWeekSection, type AppTab } from './components/TrainingWeekSection';
 import { LongTermPlan } from './components/LongTermPlan';
-import { backfillStartDate, type TrackingMetric } from './lib/trackingMetrics';
+import type { TrackingMetric } from './lib/trackingMetrics';
 import { TrainingLog } from './components/TrainingLog';
 import { ElevationCheckPanel, type ElevationChange } from './components/ElevationCheck';
 import { HeartRateDistributionPage } from './components/HeartRateDistributionPage';
-import { AICoachPanel, INITIAL_COACH_MESSAGES } from './components/AICoachPanel';
-import { WeeklyCheckIn } from './components/WeeklyCheckIn';
 import { CoachBrief } from './components/CoachBrief';
 import { ProfilePage } from './components/ProfilePage';
 import { CoachMemoryPanel } from './components/CoachMemoryPanel';
-import type { DraftSession } from './lib/weekBudget';
 import { ActivityDetailModal } from './components/ActivityDetailModal';
 import { AthleteProfileModal } from './components/AthleteProfileModal';
 import { DataSyncModal } from './components/ImportDataModal';
@@ -61,7 +57,6 @@ import {
   saveIntervalsSettings,
   syncFromIntervals,
 } from './lib/intervals';
-import { mergeMessages, planChatSync, sameMessages, toSyncable, type ChatSyncStatus } from './lib/coachChatSync';
 
 import { Mountain, Zap } from 'lucide-react';
 
@@ -89,21 +84,6 @@ export function App() {
     setCoachMemory(next);
     void dataService.saveCoachMemory(next);
   };
-  const [coachMessages, setCoachMessages] = useState<AICoachMessage[]>(() => {
-    try {
-      const saved = localStorage.getItem('summit-coach-messages');
-      const parsed = saved ? JSON.parse(saved) : null;
-      // Swap any previously saved greeting for the current one
-      if (Array.isArray(parsed) && parsed.length) {
-        return parsed.map((m: AICoachMessage) => (m.id === 'init-msg' ? INITIAL_COACH_MESSAGES[0] : m));
-      }
-    } catch { /* ignore corrupt/unavailable storage */ }
-    return INITIAL_COACH_MESSAGES;
-  });
-  useEffect(() => {
-    try { localStorage.setItem('summit-coach-messages', JSON.stringify(coachMessages)); } catch { /* ignore */ }
-  }, [coachMessages]);
-
   useEffect(() => { removeLegacyImporterKeys(); }, []);
 
   // Each view has its own address (the URL hash), read here so a refresh or a shared link opens the same view
@@ -127,14 +107,11 @@ export function App() {
   const sessionsRef = useRef<TrainingSession[]>([]);
   sessionsRef.current = trainingSessions;
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [chatSync, setChatSync] = useState<ChatSyncStatus>({ state: 'idle' });
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [appError, setAppError] = useState('');
   // A short message after an automatic Intervals.icu import (or a problem with it)
   const [syncNotice, setSyncNotice] = useState<{ text: string; tone: 'ok' | 'problem' } | null>(null);
 
-  // Goal the coach chat is focused on (set from the Goals tab), with an optional prompt to prefill
-  const [coachFocus, setCoachFocus] = useState<{ goalId: string; prompt?: string } | null>(null);
   // AI training-load estimates: per-activity progress/errors, plus the bulk run over many activities
   const [estimatingIds, setEstimatingIds] = useState<string[]>([]);
   const [estimateErrors, setEstimateErrors] = useState<Record<string, string>>({});
@@ -142,8 +119,6 @@ export function App() {
     { running: false, done: 0, total: 0, failed: 0 }
   );
   const bulkCancelRef = useRef(false);
-  const [assessingIds, setAssessingIds] = useState<string[]>([]);
-  const [assessmentErrors, setAssessmentErrors] = useState<Record<string, string>>({});
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   // After first sign-in, open the profile once so the athlete can enter their thresholds
@@ -178,71 +153,16 @@ export function App() {
     setGoals((prev) => [savedGoal, ...prev.filter(g => g.id !== savedGoal.id)]);
   };
 
-  // useCallback-free is fine here: the panel only runs this when a new prompt arrives
-  const handleFocusPromptConsumed = () => setCoachFocus((prev) => (prev ? { ...prev, prompt: undefined } : prev));
-
   const handleUpdateGoal = async (goalId: string, updates: Partial<Goal>) => {
     const saved = await dataService.updateGoal(goalId, updates);
     if (!saved) throw new Error('Goal not found. It may have been deleted.');
     setGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, ...saved } : g)));
   };
 
-  const handleAcceptProposedGoal = async (goal: Goal, updatesGoalId?: string) => {
-    if (updatesGoalId) {
-      // Replan of an existing goal: apply the coach's fields, keep its status, creator and debrief
-      const changes: Partial<Goal> = {};
-      const keys = [
-        'name', 'sport_type', 'priority', 'objective_summary', 'timeframe_text', 'target_date',
-        'target_distance_km', 'target_elevation_m', 'target_power_watts', 'notes',
-        'periodization_phases', 'milestones',
-      ] as const;
-      for (const key of keys) {
-        if (goal[key] !== undefined) (changes as Record<string, unknown>)[key] = goal[key];
-      }
-      await handleUpdateGoal(updatesGoalId, changes);
-      return;
-    }
-    const savedGoal = await dataService.addGoal(goal);
-    setGoals((prev) => [savedGoal, ...prev.filter(g => g.id !== savedGoal.id)]);
-  };
-
-  // Run the readiness assessment and store it with the goal so other devices see it. If the database can't
-  // keep it (the column hasn't been added yet) the panel falls back to this browser.
-  const handleAssessGoalReadiness = async (goalId: string): Promise<{ assessment: GoalReadinessAssessment; synced: boolean }> => {
-    const assessment = await coachEngine.assessGoalReadiness(goalId);
-    try {
-      const saved = await dataService.updateGoal(goalId, { readiness_assessment: assessment });
-      if (saved) {
-        setGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, readiness_assessment: saved.readiness_assessment ?? assessment } : g)));
-        return { assessment, synced: true };
-      }
-    } catch (err) {
-      console.warn('Readiness assessment could not be saved with the goal:', err);
-    }
-    return { assessment, synced: false };
-  };
-
-  // Metrics the coach chooses for a goal (validated, with starting values), and saving the ones the athlete keeps
-  const handleSuggestMetrics = (goalId: string) => coachEngine.proposeGoalMetrics(goalId);
   const handleSaveMetrics = async (goalId: string, metrics: TrackingMetric[]) => {
     const result = await dataService.saveGoalMetrics(goalId, metrics);
     setGoals((prev) => prev.map((g) => (g.id === goalId ? { ...g, tracking_metrics: metrics } : g)));
     return result;
-  };
-
-  // Set up metrics for every active goal that has none, measured from when its plan began (what is already done counts)
-  const handleBackfillMetrics = async () => {
-    const results: { goal: string; count?: number; synced?: boolean; error?: string }[] = [];
-    for (const goal of goals.filter((g) => g.status === 'ACTIVE' && !(g.tracking_metrics?.length))) {
-      try {
-        const metrics = await coachEngine.proposeGoalMetrics(goal.id, { startDate: backfillStartDate(goal) });
-        const { synced } = await handleSaveMetrics(goal.id, metrics);
-        results.push({ goal: goal.name, count: metrics.length, synced });
-      } catch (err) {
-        results.push({ goal: goal.name, error: err instanceof Error ? err.message : 'Could not set up metrics.' });
-      }
-    }
-    return results;
   };
 
   const handleCompleteGoal = async (goalId: string, debriefNotes: string) => {
@@ -394,31 +314,6 @@ export function App() {
         setSelectedActivity((prev) => (prev?.id === full.id ? { ...prev, streams_data: full.streams_data } : prev));
       })
       .catch((err) => console.warn('Could not load activity streams:', err));
-  };
-
-  // Ask the coach how an activity fits the accepted plan and goals, and save it with the activity
-  const handleAssessActivity = async (activity: Activity) => {
-    setAssessingIds((prev) => [...prev, activity.id]);
-    setAssessmentErrors((prev) => ({ ...prev, [activity.id]: '' }));
-    try {
-      const text = await coachEngine.assessActivity(activity);
-      const structured = parseStructuredAssessment(text);
-      if (structured) {
-        updateCoachMemory((m) => addFindings(m, structured, { source: 'activity', ref: activity.id, about: activity.title, date: getLocalDateString(new Date(activity.start_date)) }));
-      }
-      const saved = await dataService.updateActivity(activity.id, {
-        coach_assessment: text,
-        coach_assessment_at: new Date().toISOString(),
-      });
-      const patch = { coach_assessment: saved.coach_assessment, coach_assessment_at: saved.coach_assessment_at };
-      setActivities((prev) => prev.map((a) => (a.id === activity.id ? { ...a, ...patch } : a)));
-      setSelectedActivity((prev) => (prev?.id === activity.id ? { ...prev, ...patch } : prev));
-    } catch (err: any) {
-      console.error('Activity assessment failed:', err);
-      setAssessmentErrors((prev) => ({ ...prev, [activity.id]: err?.message || 'Could not generate the assessment.' }));
-    } finally {
-      setAssessingIds((prev) => prev.filter((id) => id !== activity.id));
-    }
   };
 
   // Moving time: devices that never paused their timer saved the whole elapsed time, breaks included. Work the real
@@ -593,14 +488,6 @@ export function App() {
     setSelectedActivity((prev) => prev?.id === activity.id ? null : prev);
   };
 
-  const handleUpdateTrainingSession = async (id: string, status: TrainingSessionStatus) => {
-    const updated = await dataService.updateTrainingSessionStatus(id, status);
-    setTrainingSessions((previous) => previous.map((session) => session.id === id ? updated : session));
-  };
-
-  // The weekly check-in: availability in, a checked week out
-  const [isCheckInOpen, setIsCheckInOpen] = useState(false);
-
   // The Training tab is three views on a phone; a link to a goal or metric opens the one that holds it
   type TrainingView = 'week' | 'log' | 'plan';
   const [trainingView, setTrainingView] = useState<TrainingView>(initialRoute.training);
@@ -630,18 +517,6 @@ export function App() {
   const handleNavigate = (tab: AppTab, target?: string) => {
     if (tab === 'training' && target && /^(goal|metric)-/.test(target)) setTrainingView('plan');
     setActiveTab(tab);
-  };
-
-  const handleAcceptWeekPlan = async (weekStart: string, drafts: DraftSession[], replaceIds: string[]) => {
-    for (const id of replaceIds) await dataService.deleteTrainingSession(id);
-    const proposed = await dataService.replaceProposedTrainingSessions(weekStart, drafts);
-    const accepted: TrainingSession[] = [];
-    for (const session of proposed) accepted.push(await dataService.updateTrainingSessionStatus(session.id, 'ACCEPTED'));
-    const gone = new Set(replaceIds);
-    setTrainingSessions((previous) => [
-      ...previous.filter((s) => !gone.has(s.id) && !(s.week_start_date === weekStart && s.status === 'PROPOSED')),
-      ...accepted,
-    ]);
   };
 
   // The morning check: how recovered the athlete is (COROS sleep, HRV, recovery), and if poorly, an easier version of
@@ -751,23 +626,6 @@ export function App() {
     return { synced };
   };
 
-  const handleAssessTrainingSession = async (id: string) => {
-    // Read through the ref: a session completed a moment ago is not in this render's state yet
-    const session = sessionsRef.current.find((s) => s.id === id);
-    if (!session) throw new Error('Training session not found.');
-    const text = await coachEngine.assessSession(session);
-    const structured = parseStructuredAssessment(text);
-    if (structured) {
-      updateCoachMemory((m) => addFindings(m, structured, { source: 'session', ref: session.id, about: session.title, date: session.session_date }));
-    }
-    const { session: saved, synced } = await dataService.saveSessionAssessment(id, text);
-    // Keep what this device holds that the saved row may not carry (links and notes kept locally until the SQL is run)
-    const merged: TrainingSession = { ...saved, completion_notes: saved.completion_notes ?? session.completion_notes, completed_activity_ids: saved.completed_activity_ids ?? session.completed_activity_ids };
-    sessionsRef.current = sessionsRef.current.map((s) => (s.id === id ? merged : s));
-    setTrainingSessions((previous) => previous.map((s) => (s.id === id ? merged : s)));
-    return { synced };
-  };
-
   const handleReopenTrainingSession = async (id: string) => {
     const session = await dataService.reopenTrainingSession(id);
     setTrainingSessions((previous) => previous.map((s) => (s.id === id ? session : s)));
@@ -784,54 +642,6 @@ export function App() {
     } finally {
       const gone = new Set(deleted);
       setTrainingSessions((previous) => previous.filter((session) => !gone.has(session.id)));
-    }
-  };
-
-  const handleAcceptProposedPlan = async (proposal: ProposedPlanAction) => {
-    if (proposal.type === 'REPLACE_WEEK') {
-      // Each week in the proposal is swapped wholesale (the database and the screen end up identical)
-      const weeks = [...new Set(proposal.sessions.map((s) => s.week_start_date))];
-      for (const week of weeks) {
-        const weekEnd = addDaysToDateOnly(week, 6);
-        const drafts = proposal.sessions
-          .filter((s) => s.week_start_date === week)
-          .map((s) => ({
-            week_start_date: s.week_start_date,
-            session_date: s.session_date,
-            title: s.title,
-            sport_type: s.sport_type,
-            duration_minutes: s.duration_minutes,
-            focus: s.focus,
-            details: s.details,
-            target_tss: s.target_tss,
-          }));
-        const accepted = await dataService.replaceWeekWithAcceptedSessions(week, drafts);
-        setTrainingSessions((previous) => [
-          ...previous.filter((session) =>
-            session.status === 'COMPLETED'
-            || (session.week_start_date !== week && (session.session_date < week || session.session_date > weekEnd))
-          ),
-          ...accepted,
-        ]);
-      }
-    } else if (proposal.type === 'DELETE') {
-      for (const session of proposal.sessions) {
-        await dataService.deleteTrainingSession(session.id);
-      }
-      const deleteIds = new Set(proposal.sessions.map((s) => s.id));
-      setTrainingSessions((previous) => previous.filter((s) => !deleteIds.has(s.id)));
-    } else {
-      // CREATE or UPDATE
-      const toSave: TrainingSession[] = proposal.sessions.map((s) => ({
-        ...s,
-        status: 'ACCEPTED',
-      }));
-      const saved = await dataService.saveTrainingSessions(toSave);
-      const savedIds = new Set(saved.map((s) => s.id));
-      setTrainingSessions((previous) => [
-        ...previous.filter((s) => !savedIds.has(s.id)),
-        ...saved,
-      ]);
     }
   };
 
@@ -914,70 +724,6 @@ export function App() {
     }).catch((err) => console.warn('Could not load the coach memory:', err));
     return () => { active = false; };
   }, [authUser]);
-
-  // Keep the coach chat in step with the account's stored copy: merge both, then write back what's new.
-  const coachMessagesRef = useRef(coachMessages);
-  coachMessagesRef.current = coachMessages;
-  const chatSyncRunningRef = useRef(false);
-  const chatSyncAgainRef = useRef(false);
-  const syncCoachChat = async () => {
-    if (!isSupabaseConfigured || !authUser) return;
-    if (chatSyncRunningRef.current) {
-      chatSyncAgainRef.current = true;
-      return;
-    }
-    chatSyncRunningRef.current = true;
-    try {
-      const remote = await dataService.getCoachChat();
-      const plan = planChatSync(remote, coachMessagesRef.current);
-      // Messages from another device; merge into whatever is current so nothing typed meanwhile is lost,
-      // and keep the same array when nothing changed so this doesn't trigger another sync
-      if (plan.adoptRemote) {
-        setCoachMessages((previous) => {
-          const next = mergeMessages(previous, plan.merged);
-          return sameMessages(next, previous) ? previous : next;
-        });
-      }
-      if (plan.save) await dataService.saveCoachChat(toSyncable(plan.merged));
-      setChatSync({ state: 'synced', at: Date.now() });
-    } catch (err) {
-      console.warn('Coach chat sync failed:', err);
-      const detail = err instanceof Error ? err.message : 'Unknown error';
-      // A missing table is a setup problem; anything else (offline, expired session, permissions) is shown as a sync error
-      setChatSync(/coach_chats|schema cache|does not exist/i.test(detail) && !/permission|policy/i.test(detail)
-        ? { state: 'unavailable', detail }
-        : { state: 'error', detail });
-    } finally {
-      chatSyncRunningRef.current = false;
-      if (chatSyncAgainRef.current) {
-        chatSyncAgainRef.current = false;
-        void syncCoachChat();
-      }
-    }
-  };
-  const syncCoachChatRef = useRef(syncCoachChat);
-  syncCoachChatRef.current = syncCoachChat;
-
-  // On sign-in, and shortly after the chat changes
-  useEffect(() => {
-    if (!isSupabaseConfigured || !authUser) return;
-    const timer = setTimeout(() => void syncCoachChatRef.current(), 1200);
-    return () => clearTimeout(timer);
-  }, [authUser, coachMessages]);
-
-  // Pick up messages written on another device when this one comes back into view, and while the Coach tab is open
-  useEffect(() => {
-    if (!isSupabaseConfigured || !authUser) return;
-    const refresh = () => { if (document.visibilityState === 'visible') void syncCoachChatRef.current(); };
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('focus', refresh);
-    const interval = activeTab === 'coach' ? setInterval(refresh, 30000) : undefined;
-    return () => {
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
-      if (interval) clearInterval(interval);
-    };
-  }, [authUser, activeTab]);
 
   // Pull new activities from Intervals.icu when the app opens and whenever it comes back into view
   const dataReady = profile !== null;
@@ -1125,7 +871,6 @@ export function App() {
             activities={activities}
             pmcData={pmcData}
             trainingSessions={upcomingSessions}
-            onAssessGoalReadiness={handleAssessGoalReadiness}
             onOpenActivity={handleOpenActivity}
             onNavigateTab={setActiveTab}
             onOpenProfile={() => setIsProfileModalOpen(true)}
@@ -1172,14 +917,8 @@ export function App() {
               onDeleteTrainingSessions={handleDeleteTrainingSessions}
               onCompleteTrainingSession={handleCompleteTrainingSession}
               onScoreTrainingSession={handleScoreTrainingSession}
-              onPlanWeek={() => setIsCheckInOpen(true)}
               scoringSessionIds={scoringSessionIds}
               onReopenTrainingSession={handleReopenTrainingSession}
-              onAssessTrainingSession={handleAssessTrainingSession}
-              onEditTrainingSession={async (id, edit) => {
-                const session = trainingSessions.find((x) => x.id === id);
-                if (session) await applySessionEdit(session, edit);
-              }}
             />
             </div>
             <div className={trainingView === 'log' ? '' : 'hidden xl:block'}>
@@ -1194,7 +933,6 @@ export function App() {
               onScoreTrainingSession={handleScoreTrainingSession}
               scoringSessionIds={scoringSessionIds}
               onReopenTrainingSession={handleReopenTrainingSession}
-              onAssessTrainingSession={handleAssessTrainingSession}
             />
             </div>
             <section className={`space-y-3 ${trainingView === 'plan' ? '' : 'hidden xl:block'}`}>
@@ -1208,13 +946,7 @@ export function App() {
                 activities={activities}
                 sessions={trainingSessions}
                 profile={profile}
-                onSuggestMetrics={handleSuggestMetrics}
                 onSaveMetrics={handleSaveMetrics}
-                onBackfillMetrics={handleBackfillMetrics}
-                onPlanWithCoach={(goal) => {
-                  setCoachFocus({ goalId: goal.id, prompt: `Plan the training phases and milestones leading up to "${goal.name}".` });
-                  setActiveTab('coach');
-                }}
               />
             </section>
           </div>
@@ -1238,10 +970,6 @@ export function App() {
             onUpdateGoal={handleUpdateGoal}
             onCompleteGoal={handleCompleteGoal}
             onDeleteGoal={handleDeleteGoal}
-            onDiscussGoal={(goal, prompt) => {
-              setCoachFocus({ goalId: goal.id, prompt });
-              setActiveTab('coach');
-            }}
           />
         )}
 
@@ -1345,35 +1073,19 @@ export function App() {
 
         {activeTab === 'coach' && (
           <div className="flex flex-col gap-4">
-            <div className="order-1 xl:order-1"><CoachBrief
+            <div><CoachBrief
               sessions={trainingSessions}
               activities={activities}
               pmc={pmcData}
               goals={goals}
               profile={profile}
               loadProfile={loadProfile}
-              onPlanWeek={() => setIsCheckInOpen(true)}
               readiness={corosSnapshot}
               morning={Object.values(morningRecords).filter((r) => r.date === getLocalDateString())}
               onMorningDecision={(record, action) => void handleMorningDecision(record, action)}
               onNavigateTab={handleNavigate}
             /></div>
-            <div className="order-3 xl:order-2"><CoachMemoryPanel memory={coachMemory} onChange={updateCoachMemory} /></div>
-            <div className="order-2 xl:order-3"><AICoachPanel
-              messages={coachMessages}
-              syncStatus={isSupabaseConfigured ? chatSync : undefined}
-              setMessages={setCoachMessages}
-              trainingSessions={trainingSessions}
-              onUpdateTrainingSession={handleUpdateTrainingSession}
-              onPlanWeek={() => setIsCheckInOpen(true)}
-              onAcceptProposedPlan={handleAcceptProposedPlan}
-              onAcceptProposedGoal={handleAcceptProposedGoal}
-              focusGoal={coachFocus ? goals.find((g) => g.id === coachFocus.goalId) ?? null : null}
-              focusPrompt={coachFocus?.prompt}
-              onClearFocus={() => setCoachFocus(null)}
-              onFocusPromptConsumed={handleFocusPromptConsumed}
-            /></div>
-
+            <div><CoachMemoryPanel memory={coachMemory} onChange={updateCoachMemory} /></div>
           </div>
         )}
       </main>
@@ -1382,13 +1094,10 @@ export function App() {
       <ActivityDetailModal
         activity={selectedActivity}
         onClose={() => setSelectedActivity(null)}
-        onAssess={handleAssessActivity}
         onApplyElevation={handleApplyElevation}
         onUpdate={handleUpdateActivity}
         onDelete={handleDeleteActivity}
         allTags={collectTags(activities)}
-        isAssessing={selectedActivity ? assessingIds.includes(selectedActivity.id) : false}
-        assessmentError={selectedActivity ? assessmentErrors[selectedActivity.id] : undefined}
         profile={profile}
         onEstimate={(activity) => void handleEstimateActivity(activity)}
         isEstimating={selectedActivity ? estimatingIds.includes(selectedActivity.id) : false}
@@ -1406,16 +1115,6 @@ export function App() {
       )}
 
       {/* Unified Data Sources Modal */}
-      {isCheckInOpen && (
-        <WeeklyCheckIn
-          pmc={pmcData}
-          goals={goals}
-          sessions={trainingSessions}
-          onGenerate={(checkIn, budget, note) => coachEngine.generateWeekPlan(checkIn, budget, note)}
-          onAccept={handleAcceptWeekPlan}
-          onClose={() => setIsCheckInOpen(false)}
-        />
-      )}
       <DataSyncModal
         isOpen={isStravaModalOpen}
         onClose={() => setIsStravaModalOpen(false)}
