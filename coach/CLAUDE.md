@@ -21,7 +21,7 @@ The athlete's training account (goals, planned sessions, activities, fitness) is
 - A zone name in a session must match `get_zones`: write the bpm and watts ("Zone 2, 142-157 bpm, 154-209 W"), never a lower invented cap. Easy rides are real Zone 2.
 - Commutes: size them from `get_commute_stats`, not a guessed duration and load.
 - Do not copy the athlete's own words about knee or effort into ratings you did not receive: `update_activity` knee/RPE only with a number they gave. `null` means never rated, not 0.
-- `get_goal_progress` reports goal conflicts and a `replan_goal` flag: say them plainly and let the athlete decide what to merge, drop or postpone; then apply with `update_goal`. `get_readiness` is judged by software (bad sensor readings are ignored).
+- The athlete treats all goals as equally important (every goal has the same priority value; do not rank them or ask which is most important). `get_goal_progress` reports goal conflicts and a `replan_goal` flag: say them plainly and let the athlete decide what to merge, drop or postpone; then apply with `update_goal`. `get_readiness` is judged by software (bad sensor readings are ignored).
 - Keep goals current as the athlete reports progress (`update_goal` milestones/phases/status, `complete_session` with the activity ids and notes). Dates are Pacific.
 
 ## Clothing for sessions

@@ -2,7 +2,7 @@ import type { Goal, PMCDayPoint } from '../types';
 import { goalProgress } from './trainingLog';
 import { getLocalDateString } from './trainingSessions';
 
-export interface GoalConflict { kind: 'several_a_goals' | 'possible_duplicate' | 'overdue' | 'targets_disagree' | 'same_dates'; goals: string[]; text: string }
+export interface GoalConflict { kind: 'possible_duplicate' | 'overdue' | 'targets_disagree' | 'same_dates'; goals: string[]; text: string }
 
 const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !['the', 'and', 'macro', 'plan', 'combined'].includes(w)));
 const similar = (a: string, b: string) => {
@@ -13,7 +13,7 @@ const similar = (a: string, b: string) => {
 };
 
 /**
- * Things in the athlete's goal list that probably need a decision: more than one top goal, goals that look like the same
+ * Things in the athlete's goal list that probably need a decision: goals that look like the same
  * one, a date that has passed, or two goals whose fitness targets for the same day disagree. Software only flags; the
  * athlete decides what to merge, drop or postpone.
  */
@@ -21,15 +21,12 @@ export function goalConflicts(goals: Goal[], pmc: PMCDayPoint[] = [], today = ge
   const active = goals.filter((g) => g.status === 'ACTIVE' || g.status === undefined);
   const out: GoalConflict[] = [];
 
-  const top = active.filter((g) => g.priority === 'A_RACE');
-  if (top.length > 1) out.push({ kind: 'several_a_goals', goals: top.map((g) => g.name), text: `${top.length} goals are marked A priority (${top.map((g) => g.name).join('; ')}). Only one can lead training.` });
-
   for (let i = 0; i < active.length; i++) {
     for (let j = i + 1; j < active.length; j++) {
       const a = active[i]; const b = active[j];
       if (similar(a.name, b.name)) out.push({ kind: 'possible_duplicate', goals: [a.name, b.name], text: `"${a.name}" and "${b.name}" look like the same goal.` });
-      else if (a.target_date && a.target_date === b.target_date && a.priority === b.priority && a.priority !== 'TRAINING_MILESTONE') {
-        out.push({ kind: 'same_dates', goals: [a.name, b.name], text: `"${a.name}" and "${b.name}" are both ${a.priority === 'A_RACE' ? 'A' : 'B'} goals on ${a.target_date}.` });
+      else if (a.target_date && a.target_date === b.target_date && a.priority === b.priority) {
+        out.push({ kind: 'same_dates', goals: [a.name, b.name], text: `"${a.name}" and "${b.name}" are both due ${a.target_date}.` });
       }
     }
   }

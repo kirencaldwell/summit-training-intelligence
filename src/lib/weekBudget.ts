@@ -150,8 +150,8 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
   // 1. The ramp the goals ask for, within a safe rate
   const active = goals.filter((g) => g.status === 'ACTIVE' && g.target_date && g.target_date >= weekStart);
   const progresses = active.map((g) => goalProgress(g, sorted, today)).filter((p) => p.neededRampPerWeek !== undefined);
-  // The goal that sets the ramp is the most important one (A before B before a milestone), then the nearest in time:
-  // an injury or strength goal with a CTL target must not outrank the A goal just because its date comes first
+  // The goal that sets the ramp is the highest priority one when the athlete has ranked their goals (A before B before a
+  // milestone); goals of equal priority, including when all are the same, go by the nearest date
   progresses.sort((a, b) => (PRIORITY_RANK[a.goal.priority] ?? 3) - (PRIORITY_RANK[b.goal.priority] ?? 3) || (a.goal.target_date ?? '').localeCompare(b.goal.target_date ?? ''));
   const lead = progresses[0];
   let change = 2;
