@@ -71,6 +71,18 @@ button{background:#2a6;color:#fff;border:0;border-radius:6px}h2{margin:1.2rem 0 
 <button id=eb onclick="eat()">Estimate &amp; log</button><div id=er></div>
 <h2>Meal (manual)</h2><input id=md placeholder="what you ate"><input id=mk type=number inputmode=numeric placeholder="kcal (optional)">
 <button onclick="send('meal',{description:md.value,kcal:mk.value?+mk.value:null})">Log meal</button>
+<h2>What I wore</h2>
+<div id=wl>…</div>
+<input id=os placeholder="session (e.g. morning commute)"><input id=ot type=time>
+<select id=of><option value="">how did it feel?</option><option value=too_cold>too cold</option><option value=slightly_cold>slightly cold</option>
+<option value=just_right>just right</option><option value=slightly_warm>slightly warm</option><option value=too_warm>too warm</option></select>
+<input id=on placeholder="notes (optional)"><button onclick="wore()">Save outfit</button><div id=oh></div>
+<h2>Wardrobe</h2><div id=wi></div>
+<input id=wn placeholder="item name, e.g. Rain shell">
+<select id=ws><option>head</option><option>neck</option><option>base</option><option selected>mid</option><option>outer</option><option>hands</option><option>legs</option><option>feet</option><option>other</option></select>
+<input id=wmin type=number inputmode=numeric placeholder="suits from °F (once warmed up)"><input id=wmax type=number inputmode=numeric placeholder="up to °F">
+<label><input id=wwp type=checkbox style="width:auto"> waterproof</label> <label><input id=wwd type=checkbox style="width:auto"> windproof</label>
+<button onclick="addItem()">Add item</button>
 <h2>Note</h2><textarea id=nt rows=2></textarea><button onclick="send('note',{text:nt.value})">Save note</button>
 <script>
 let T=localStorage.ct||(localStorage.ct=prompt('Access token'));
@@ -83,6 +95,19 @@ async function eat(){if(!et.value.trim())return;eb.disabled=true;er.textContent=
   for(const r of j.saved){const d=document.createElement('div');d.textContent=r.description+' · ~'+Math.round(r.kcal)+' kcal, '+Math.round(r.protein_g||0)+' g protein ('+(r.confidence||'?')+' confidence, estimate) ';
    const u=document.createElement('button');u.textContent='Undo';u.style.width='auto';u.onclick=async()=>{await api('undo',{id:r.id});d.remove();load()};d.append(u);er.append(d)}
   load()}catch(e){er.textContent='Error: '+e}eb.disabled=false}
+let W=[];
+async function loadW(){try{const j=await api('wardrobe');W=j.items;wi.innerHTML='';wl.innerHTML='';
+ for(const it of W){const d=document.createElement('div');const r=(it.min_c==null?'':Math.round(it.min_c*9/5+32))+'–'+(it.max_c==null?'':Math.round(it.max_c*9/5+32))+'°F';
+  d.textContent=it.name+' ['+it.slot+', '+r+(it.waterproof?', waterproof':'')+(it.windproof?', windproof':'')+'] ';
+  const x=document.createElement('button');x.textContent='Remove';x.style.width='auto';x.onclick=async()=>{if(confirm('Remove '+it.name+'?')){await api('wardrobe/delete',{id:it.id});loadW()}};d.append(x);wi.append(d);
+  const l=document.createElement('label');l.style.display='block';const c=document.createElement('input');c.type='checkbox';c.value=it.name;c.style.width='auto';l.append(c,' '+it.name+' ('+it.slot+')');wl.append(l)}
+ if(!W.length){wi.textContent='No items yet.';wl.textContent='Add wardrobe items below first.'}
+ oh.innerHTML='';for(const o of j.recent_outfits){const d=document.createElement('div');d.textContent=o.date+' '+(o.session||'')+': '+o.items.join(', ')+(o.felt?' - '+o.felt.replace('_',' '):'')+(o.temp_c!=null?' ('+Math.round(o.temp_c*9/5+32)+'°F)':'');oh.append(d)}}catch(e){wi.textContent=e}}
+async function addItem(){m.textContent='…';try{const n=wmin.value,x=wmax.value;await api('wardrobe',{name:wn.value,slot:ws.value,min_f:n===''?null:+n,max_f:x===''?null:+x,waterproof:wwp.checked,windproof:wwd.checked});
+ wn.value='';wmin.value='';wmax.value='';wwp.checked=wwd.checked=false;m.textContent='Added';loadW()}catch(e){m.textContent='Error: '+e}}
+async function wore(){const items=[...wl.querySelectorAll('input:checked')].map(c=>c.value);m.textContent='…';
+ try{await api('outfit',{items,session:os.value||null,start:ot.value||null,felt:of.value,notes:on.value||null});m.textContent='Saved outfit';os.value=on.value='';of.value='';wl.querySelectorAll('input').forEach(c=>c.checked=false);loadW()}catch(e){m.textContent='Error: '+e}}
+loadW();
 load();
 </script>"""
 
@@ -98,6 +123,7 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/": return self._send(200, PAGE, "text/html; charset=utf-8")
         if not self._authed(): return self._send(401, {"error": "unauthorized"})
         if self.path == "/api/today": return self._send(200, summary())
+        if self.path == "/api/wardrobe": return self._send(200, {"items": store.list_wardrobe(), "recent_outfits": store.list_outfits(8)})
         self._send(404, {"error": "not found"})
     def do_POST(self):
         if not self._authed(): return self._send(401, {"error": "unauthorized"})
@@ -113,6 +139,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"saved": rows, **summary()})
             elif self.path == "/api/forecast":
                 return self._send(200, store.push_forecast(b["hours"], b.get("units", "imperial")))
+            elif self.path == "/api/wardrobe":
+                out = store.add_wardrobe_item_f(b["name"], b["slot"], b.get("min_f"), b.get("max_f"), b.get("waterproof"), b.get("windproof"), b.get("notes"))
+            elif self.path == "/api/wardrobe/delete":
+                out = store.delete_entry("wardrobe", int(b["id"]))
+            elif self.path == "/api/outfit":
+                out = store.log_outfit(b["items"], b.get("date"), b.get("session"), b.get("start"), b.get("felt") or None, b.get("notes"), source="http")
             elif self.path == "/api/undo":
                 out = store.delete_entry("meals", int(b["id"]))
             elif self.path == "/api/note": out = store.add_note(b["text"], b.get("date"), b.get("kind"), source="http")

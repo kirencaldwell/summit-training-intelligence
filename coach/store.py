@@ -23,9 +23,11 @@ CREATE TABLE IF NOT EXISTS targets(id INTEGER PRIMARY KEY, start_date TEXT NOT N
 CREATE TABLE IF NOT EXISTS forecast(hour TEXT PRIMARY KEY, temp_c REAL, wind_kph REAL, precip_mm REAL, precip_prob REAL, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS wardrobe(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slot TEXT NOT NULL, min_c REAL, max_c REAL,
   waterproof INTEGER DEFAULT 0, windproof INTEGER DEFAULT 0, notes TEXT, source TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS outfits(id INTEGER PRIMARY KEY, date TEXT NOT NULL, session TEXT, start TEXT, items TEXT NOT NULL,
+  felt TEXT, notes TEXT, temp_c REAL, wind_kph REAL, rain_mm REAL, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, action TEXT, tbl TEXT, row_id INTEGER, before TEXT);
 """
-TABLES = {"weight", "meals", "measurements", "notes", "targets", "wardrobe"}
+TABLES = {"weight", "meals", "measurements", "notes", "targets", "wardrobe", "outfits"}
 BASIS = {"estimate", "label", "unknown"}
 
 def now(): return dt.datetime.now(TZ).isoformat(timespec="seconds")
@@ -256,3 +258,33 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
             "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob) if any(r["precip_prob"] is not None for r in rows) else None, "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
             "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
             "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes}
+
+
+def _c(f): return None if f is None or f == "" else (float(f) - 32) * 5 / 9
+
+def add_wardrobe_item_f(name, slot, min_f=None, max_f=None, waterproof=False, windproof=False, notes=None, source="http"):
+    """Same as add_wardrobe_item, with the comfort range in deg F."""
+    lo, hi = _c(min_f), _c(max_f)
+    if lo is not None and hi is not None and lo > hi: raise ValueError("min must not be above max")
+    return add_wardrobe_item(name, slot, lo, hi, waterproof, windproof, notes, source)
+
+FELT = {"too_cold", "slightly_cold", "just_right", "slightly_warm", "too_warm"}
+
+def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None, source="chat"):
+    """Record what was worn. Items are names (free text or wardrobe names). Weather at the time is attached when a forecast is stored."""
+    if isinstance(items, str): items = [i.strip() for i in items.split(",") if i.strip()]
+    if not items or not isinstance(items, list): raise ValueError("items required")
+    if felt and felt not in FELT: raise ValueError(f"felt must be one of {sorted(FELT)}")
+    d = _date(date); wx = {}
+    if start:
+        with conn() as c:
+            r = c.execute("SELECT * FROM forecast WHERE hour=?", (f"{d}T{start[:2]}:00",)).fetchone()
+        if r: wx = dict(temp_c=r["temp_c"], wind_kph=r["wind_kph"], rain_mm=r["precip_mm"])
+    return _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
+                                   notes=notes, source=source, **wx))
+
+def list_outfits(limit=20):
+    with conn() as c:
+        rows = _rows(c, "SELECT * FROM outfits ORDER BY date DESC, id DESC LIMIT ?", (int(limit),))
+    for r in rows: r["items"] = json.loads(r["items"])
+    return rows
