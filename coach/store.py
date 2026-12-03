@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS targets(id INTEGER PRIMARY KEY, start_date TEXT NOT N
   max_loss_kg_per_week REAL, note TEXT, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS forecast(hour TEXT PRIMARY KEY, temp_c REAL, wind_kph REAL, precip_mm REAL, precip_prob REAL, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS wardrobe(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slot TEXT NOT NULL, min_c REAL, max_c REAL,
-  waterproof INTEGER DEFAULT 0, windproof INTEGER DEFAULT 0, notes TEXT, source TEXT, updated_at TEXT);
+  waterproof INTEGER DEFAULT 0, windproof INTEGER DEFAULT 0, notes TEXT, source TEXT, updated_at TEXT,
+  gear_id TEXT, active INTEGER DEFAULT 1, in_closet INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS outfits(id INTEGER PRIMARY KEY, date TEXT NOT NULL, session TEXT, start TEXT, items TEXT NOT NULL,
   felt TEXT, notes TEXT, temp_c REAL, wind_kph REAL, rain_mm REAL, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, action TEXT, tbl TEXT, row_id INTEGER, before TEXT);
@@ -40,6 +41,9 @@ def conn():
     c.executescript(SCHEMA)
     if "problem_items" not in {r["name"] for r in c.execute("PRAGMA table_info(outfits)")}:
         c.execute("ALTER TABLE outfits ADD COLUMN problem_items TEXT")
+    have = {r["name"] for r in c.execute("PRAGMA table_info(wardrobe)")}
+    for col, ddl in (("gear_id", "TEXT"), ("active", "INTEGER DEFAULT 1"), ("in_closet", "INTEGER DEFAULT 1")):
+        if col not in have: c.execute(f"ALTER TABLE wardrobe ADD COLUMN {col} {ddl}")
     return c
 
 def _date(d):
@@ -173,8 +177,70 @@ def add_wardrobe_item(name, slot, min_c=None, max_c=None, waterproof=False, wind
     return _insert("wardrobe", dict(name=name, slot=slot, min_c=_num(min_c, "min_c", -50, 50), max_c=_num(max_c, "max_c", -50, 60),
         waterproof=int(bool(waterproof)), windproof=int(bool(windproof)), notes=notes, source=source))
 
-def list_wardrobe():
-    with conn() as c: return _rows(c, "SELECT * FROM wardrobe ORDER BY slot, min_c, id")
+def list_wardrobe(include_inactive=False):
+    """Items the coach may use: in the gear closet and not switched off. include_inactive=True shows everything."""
+    where = "" if include_inactive else "WHERE active=1 AND in_closet=1"
+    with conn() as c: return _rows(c, f"SELECT * FROM wardrobe {where} ORDER BY slot, min_c, id")
+
+# ---------------------------------------------------------------- gear closet sync
+# First guess only: `slot`, `active` and the flags can be corrected afterwards with update_entry (table 'wardrobe').
+_SLOT_RULES = [("hands", ("glove", "mitt")), ("feet", ("sock", "gaiter", "boot", "shoe", "crampon")),
+               ("neck", ("buff", "neck")), ("head", ("hat", "cap", "beanie", "helmet", "balaclava", "headband")),
+               ("legs", ("pants", "bibs", "tights", "shorts", "trousers", "knicker")), ("base", ("shirt", "tee", "jersey", "base layer")),
+               ("outer", ("jacket", "hoodie", "poncho", "shell", "parka", "puffy", "down", "ghost whisperer", "vest")),
+               ("mid", ("r1", "fleece", "sweater", "midlayer"))]
+
+def guess_slot(text, category=None):
+    t = (text or "").lower()
+    for slot, keys in _SLOT_RULES:
+        if any(k in t for k in keys): return slot
+    return "feet" if category == "Footwear" else "other"
+
+def sync_gear_closet():
+    """Fetch the gear closet (read-only connector, see gear.py) and mirror it into the wardrobe."""
+    import gear
+    return sync_gear(gear.fetch_items())
+
+def sync_gear(items):
+    """Make the wardrobe mirror the gear closet. items: [{gear_id, name, description}] (see gear.fetch_items).
+    Match by gear_id, else by name (links an existing item and keeps its outfit history). New items get a guessed slot.
+    Items gone from the closet, and old items that never were in it, are switched off (in_closet=0), never deleted."""
+    if not isinstance(items, list): raise ValueError("items must be a list")
+    added, linked, renamed, unchanged = [], [], [], 0
+    with conn() as c:
+        rows = _rows(c, "SELECT * FROM wardrobe")
+        by_gid = {r["gear_id"]: r for r in rows if r["gear_id"]}
+        by_name = {r["name"].lower(): r for r in rows if not r["gear_id"]}
+        seen = set(); renames = []
+        counts = {}
+        for it in items: counts[str(it["name"]).strip().lower()] = counts.get(str(it["name"]).strip().lower(), 0) + 1
+        for it in items:
+            gid, name, desc = str(it["gear_id"]), str(it["name"]).strip()[:60], it.get("description")
+            if counts[name.lower()] > 1 and desc: name = f"{name} ({desc})"[:60]   # same name twice in the closet: tell them apart
+            text = f"{name} {desc or ''}"
+            r = by_gid.get(gid) or by_name.pop(name.lower(), None)
+            seen.add(gid)
+            if r:
+                if not r["gear_id"]: linked.append(name)
+                else: unchanged += 1
+                if r["name"] != name and r["gear_id"] == gid:
+                    others = c.execute("SELECT 1 FROM wardrobe WHERE lower(name)=lower(?) AND id!=?", (name, r["id"])).fetchone()
+                    if not others: renames.append((r["id"], name)); renamed.append(f"{r['name']} -> {name}")
+                c.execute("UPDATE wardrobe SET gear_id=?, in_closet=1, updated_at=? WHERE id=?", (gid, now(), r["id"]))
+            else:
+                low = text.lower()
+                other_people = any(k in low for k in ("toddler", "women", "kid", "child", "crampon"))   # not the athlete's clothing
+                c.execute("INSERT INTO wardrobe(name,slot,waterproof,windproof,notes,source,updated_at,gear_id,active,in_closet) VALUES(?,?,?,?,?,?,?,?,?,1)",
+                          (name, guess_slot(text, it.get("category")), int(any(k in low for k in ("rain", "poncho", "waterproof"))),
+                           int(any(k in low for k in ("wind", "softshell", "shell", "ghost whisperer"))), desc, "gear", now(), gid, 0 if other_people else 1))
+                added.append(name)
+        gone = []
+        for r in rows:
+            if r["in_closet"] and (r["gear_id"] and r["gear_id"] not in seen or not r["gear_id"] and r["name"].lower() in by_name):
+                gone.append(r["name"]); c.execute("UPDATE wardrobe SET in_closet=0, updated_at=? WHERE id=?", (now(), r["id"]))
+    for i, n in renames: rename_wardrobe_item(i, n)
+    return {"closet_items": len(items), "added": added, "linked_existing": linked, "renamed": renamed, "unchanged": unchanged,
+            "switched_off_not_in_closet": gone}
 
 _F = {"imperial": (lambda t: (t - 32) * 5 / 9, lambda w: w * 1.609344, lambda p: p * 25.4),
       "metric": (lambda t: t, lambda w: w, lambda p: p)}
@@ -263,6 +329,7 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
             "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob) if any(r["precip_prob"] is not None for r in rows) else None, "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
             "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
             "band": label, "generic_kit": kit, "notes": notes, "your_wardrobe": wardrobe,
+            "closet_gaps": [f"{slot}: {generic}" for slot, generic in kit.items() if slot not in wardrobe and not generic.startswith("none")],
             "similar_past_outfits": [{"date": o["date"], "session": o["session"], "items": o["items"], "felt": o["felt"],
                 "problem_items": o["problem_items"], "temp_f": round(o["temp_c"] * 9 / 5 + 32),
                 "wind_mph": None if o["wind_kph"] is None else round(o["wind_kph"] / 1.609), "notes": o["notes"], "distance": o["distance"]} for o in sim],

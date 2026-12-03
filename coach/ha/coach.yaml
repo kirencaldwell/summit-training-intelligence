@@ -139,24 +139,14 @@ rest_command:
       Authorization: !secret coach_token
       Content-Type: application/json
     payload: '{"units": "imperial", "hours": {{ hours | tojson }} }'
-  coach_add_item:
-    url: "http://100.68.87.29:8790/api/wardrobe"
+  coach_sync_gear:
+    url: "http://100.68.87.29:8790/api/gear/sync"
     method: POST
+    timeout: 60
     headers:
       Authorization: !secret coach_token
       Content-Type: application/json
-    payload: >-
-      {{ {"name": states("input_text.coach_item_name"), "slot": states("input_select.coach_item_slot"),
-          "min_f": states("input_number.coach_item_min_f") | float, "max_f": states("input_number.coach_item_max_f") | float,
-          "waterproof": is_state("input_boolean.coach_item_waterproof", "on"),
-          "windproof": is_state("input_boolean.coach_item_windproof", "on")} | tojson }}
-  coach_remove_item:
-    url: "http://100.68.87.29:8790/api/wardrobe/delete"
-    method: POST
-    headers:
-      Authorization: !secret coach_token
-      Content-Type: application/json
-    payload: '{{ {"id": states("input_select.coach_wardrobe_pick").split("#")[-1] | int(0)} | tojson }}'
+    payload: "{}"
   coach_log_outfit:
     url: "http://100.68.87.29:8790/api/outfit"
     method: POST

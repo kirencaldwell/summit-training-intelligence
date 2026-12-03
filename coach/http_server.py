@@ -49,7 +49,7 @@ WORE_PROMPT = """An athlete describes what they wore for a workout and how it fe
  "weather": {"temp_f": number or null, "wind_mph": number or null, "rain": true/false/null},
  "notes": "body parts that were cold/hot, sweat, anything useful, max 150 chars"}
 If the overall feel is "not stated" and nothing was said about being cold or warm, felt is null (never assume just_right).
-Reuse an existing wardrobe name when the athlete means that item (existing: %s). Only use weather numbers they state;
+Reuse an existing wardrobe name EXACTLY when the athlete means that item (existing, from their gear closet: %s); for anything else use their own short name. Only use weather numbers they state;
 'windy' with no number -> wind_mph 15, 'very windy' -> 25, 'calm' -> 2. Do not invent items.
 Athlete's description:
 """
@@ -77,17 +77,20 @@ def log_wore_text(text, date=None):
     temp_c = None if not isinstance(wx.get("temp_f"), (int, float)) else (wx["temp_f"] - 32) * 5 / 9
     wind_kph = None if not isinstance(wx.get("wind_mph"), (int, float)) else wx["wind_mph"] * 1.609344
     rain_mm = None if wx.get("rain") is None else (1.0 if wx.get("rain") else 0.0)
-    existing = {n.lower(): n for n in names}; added, worn = [], []
+    # Wardrobe items come only from the gear closet: names that match are logged, the rest are reported (and kept in the notes).
+    existing = {n.lower(): n for n in names}; worn, missing = [], []
     for i in items:
         nm = str(i["name"]).strip()[:60]
-        if nm.lower() in existing: worn.append(existing[nm.lower()]); continue
-        slot = i.get("slot") if i.get("slot") in store.SLOTS else "other"
-        store.add_wardrobe_item(nm, slot, source="http-text"); existing[nm.lower()] = nm; added.append(nm); worn.append(nm)
+        if nm.lower() in existing: worn.append(existing[nm.lower()])
+        else: missing.append(nm)
+    if not worn: raise ValueError("none of those items are in your gear closet: " + ", ".join(missing) + ". Add them in the gear app, sync, and log again")
     problems = [existing.get(str(i["name"]).strip()[:60].lower()) for i in items if i.get("problem") is True]
+    notes = (str(p.get("notes") or "")[:150] or None)
+    if missing: notes = ((notes + " | ") if notes else "") + "Not in closet: " + ", ".join(missing)
     row = store.log_outfit(worn, date, (p.get("session") or None) and str(p["session"])[:60], start, felt,
-                           (str(p.get("notes") or "")[:150] or None), "http-text", temp_c, wind_kph, rain_mm, [x for x in problems if x])
+                           notes, "http-text", temp_c, wind_kph, rain_mm, [x for x in problems if x])
     row["items"] = json.loads(row["items"])
-    return {"saved": row, "added_to_wardrobe": added, "problem_items": [x for x in problems if x], "weather_stated": temp_c is not None}
+    return {"saved": row, "not_in_closet": missing, "problem_items": [x for x in problems if x], "weather_stated": temp_c is not None}
 
 def log_food_text(text, date=None, time=None):
     saved = []
@@ -133,11 +136,7 @@ button{background:#2a6;color:#fff;border:0;border-radius:6px}h2{margin:1.2rem 0 
 <option value=just_right>just right</option><option value=slightly_warm>slightly warm</option><option value=too_warm>too warm</option></select>
 <input id=on placeholder="notes (optional)"><button onclick="wore()">Save outfit</button><div id=oh></div>
 <h2>Wardrobe</h2><div id=wi></div>
-<input id=wn placeholder="item name, e.g. Rain shell">
-<select id=ws><option>head</option><option>neck</option><option>base</option><option selected>mid</option><option>outer</option><option>hands</option><option>legs</option><option>feet</option><option>other</option></select>
-<input id=wmin type=number inputmode=numeric placeholder="suits from °F (once warmed up)"><input id=wmax type=number inputmode=numeric placeholder="up to °F">
-<label><input id=wwp type=checkbox style="width:auto"> waterproof</label> <label><input id=wwd type=checkbox style="width:auto"> windproof</label>
-<button onclick="addItem()">Add item</button>
+<p>Items come from your gear closet. Add or change them in the gear app, then:</p><button onclick="syncGear()">Sync gear closet</button><div id=sg></div>
 <h2>Note</h2><textarea id=nt rows=2></textarea><button onclick="send('note',{text:nt.value})">Save note</button>
 <script>
 let T=localStorage.ct||(localStorage.ct=prompt('Access token'));
@@ -154,12 +153,11 @@ let W=[];
 async function loadW(){try{const j=await api('wardrobe');W=j.items;wi.innerHTML='';wl.innerHTML='';
  for(const it of W){const d=document.createElement('div');const r=(it.min_c==null?'':Math.round(it.min_c*9/5+32))+'–'+(it.max_c==null?'':Math.round(it.max_c*9/5+32))+'°F';
   d.textContent=it.name+' ['+it.slot+', '+r+(it.waterproof?', waterproof':'')+(it.windproof?', windproof':'')+'] ';
-  const x=document.createElement('button');x.textContent='Remove';x.style.width='auto';x.onclick=async()=>{if(confirm('Remove '+it.name+'?')){await api('wardrobe/delete',{id:it.id});loadW()}};d.append(x);wi.append(d);
+  wi.append(d);
   const l=document.createElement('label');l.style.display='block';const c=document.createElement('input');c.type='checkbox';c.value=it.name;c.style.width='auto';l.append(c,' '+it.name+' ('+it.slot+')');wl.append(l)}
- if(!W.length){wi.textContent='No items yet.';wl.textContent='Add wardrobe items below first.'}
+ if(!W.length){wi.textContent='No items yet.';wl.textContent='Sync your gear closet first.'}
  oh.innerHTML='';for(const o of j.recent_outfits){const d=document.createElement('div');d.textContent=o.date+' '+(o.session||'')+': '+o.items.join(', ')+(o.felt?' - '+o.felt.replace('_',' '):'')+(o.temp_c!=null?' ('+Math.round(o.temp_c*9/5+32)+'°F)':'');oh.append(d)}}catch(e){wi.textContent=e}}
-async function addItem(){m.textContent='…';try{const n=wmin.value,x=wmax.value;await api('wardrobe',{name:wn.value,slot:ws.value,min_f:n===''?null:+n,max_f:x===''?null:+x,waterproof:wwp.checked,windproof:wwd.checked});
- wn.value='';wmin.value='';wmax.value='';wwp.checked=wwd.checked=false;m.textContent='Added';loadW()}catch(e){m.textContent='Error: '+e}}
+async function syncGear(){sg.textContent='Syncing…';try{const j=await api('gear/sync',{});sg.textContent='Closet items: '+j.closet_items+'. Added: '+(j.added.join(', ')||'none')+'. Switched off: '+(j.switched_off_not_in_closet.join(', ')||'none');loadW()}catch(e){sg.textContent='Error: '+e}}
 async function wore(){const items=[...wl.querySelectorAll('input:checked')].map(c=>c.value);m.textContent='…';
  try{await api('outfit',{items,session:os.value||null,start:ot.value||null,felt:of.value,notes:on.value||null});m.textContent='Saved outfit';os.value=on.value='';of.value='';wl.querySelectorAll('input').forEach(c=>c.checked=false);loadW()}catch(e){m.textContent='Error: '+e}}
 loadW();
@@ -201,10 +199,10 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"saved": rows, **summary()})
             elif self.path == "/api/forecast":
                 return self._send(200, store.push_forecast(b["hours"], b.get("units", "imperial")))
-            elif self.path == "/api/wardrobe":
-                out = store.add_wardrobe_item_f(b["name"], b["slot"], b.get("min_f"), b.get("max_f"), b.get("waterproof"), b.get("windproof"), b.get("notes"))
-            elif self.path == "/api/wardrobe/delete":
-                out = store.delete_entry("wardrobe", int(b["id"]))
+            elif self.path in ("/api/wardrobe", "/api/wardrobe/delete"):
+                raise ValueError("wardrobe items come from the gear closet: add or remove them in the gear app, then sync")
+            elif self.path == "/api/gear/sync":
+                return self._send(200, store.sync_gear_closet())
             elif self.path == "/api/outfit":
                 out = store.log_outfit(b["items"], b.get("date"), b.get("session"), b.get("start"), b.get("felt") or None, b.get("notes"), source="http")
             elif self.path == "/api/briefing/refresh":

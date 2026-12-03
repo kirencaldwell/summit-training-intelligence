@@ -277,7 +277,7 @@
                 },
                 {
                   "type": "markdown",
-                  "content": "<small>Leave weather empty to use the forecast for that time. Name the specific item if you have several (*thin* vs *thick gloves*). New items join your wardrobe automatically.</small>"
+                  "content": "<small>Leave weather empty to use the forecast for that time. Name the specific item if you have several (*thin* vs *thick gloves*). Items come from your gear closet; anything not in it is noted on the outfit and reported here.</small>"
                 },
                 {
                   "type": "markdown",
@@ -309,23 +309,19 @@
                 },
                 {
                   "type": "markdown",
-                  "content": "{% set it = state_attr('sensor.coach_wardrobe','items') or [] %}{% if it %}<small>Recommendations come from whole outfits you've worn in similar weather and how they felt, not from single items.</small>\n\n{% for slot in ['head','neck','base','mid','outer','hands','legs','feet','other'] %}{% set g = it | selectattr('slot','eq',slot) | list %}{% if g %}**{{ slot | capitalize }}**: {% for i in g %}{{ i.name }}{% if i.worn %} <small>({{ i.worn }}×)</small>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}\n\n{% endif %}{% endfor %}{% else %}Nothing yet. Items appear as you log outfits.{% endif %}"
+                  "content": "{% set it = state_attr('sensor.coach_wardrobe','items') or [] %}{% if it %}<small>From your gear closet (add or remove items in the gear app, then sync). Recommendations come from whole outfits you've worn in similar weather and how they felt, not from single items.</small>\n\n{% for slot in ['head','neck','base','mid','outer','hands','legs','feet','other'] %}{% set g = it | selectattr('slot','eq',slot) | list %}{% if g %}**{{ slot | capitalize }}**: {% for i in g %}{{ i.name }}{% if i.worn %} <small>({{ i.worn }}×)</small>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}\n\n{% endif %}{% endfor %}{% else %}Nothing yet. Add clothes in your gear closet, then tap Sync gear closet.{% endif %}"
                 },
                 {
                   "type": "entities",
                   "show_header_toggle": false,
                   "entities": [
                     {
-                      "entity": "input_select.coach_wardrobe_pick",
-                      "name": "Item to remove"
-                    },
-                    {
                       "type": "button",
-                      "name": "Remove item",
+                      "name": "Sync gear closet",
                       "action_name": "GO",
                       "tap_action": {
                         "action": "perform-action",
-                        "perform_action": "script.coach_remove_item"
+                        "perform_action": "script.coach_sync_gear"
                       }
                     }
                   ]
