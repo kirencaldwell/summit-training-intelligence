@@ -42,6 +42,52 @@ def interpret_food(text):
     if not isinstance(meals, list) or not 1 <= len(meals) <= 8: raise ValueError("unexpected estimate shape")
     return meals
 
+WORE_PROMPT = """An athlete describes what they wore for a workout and how it felt. Extract it as data. Reply with ONLY this JSON:
+{"session": "short name or null", "start": "HH:MM if a time is stated or clearly implied (morning commute ~07:30, evening ~17:00), else null",
+ "items": [{"name": "short item name", "slot": "head|neck|base|mid|outer|hands|legs|feet|other", "problem": true if this item or the body part it covers was too cold or too warm, else false}],
+ "felt": "too_cold|slightly_cold|just_right|slightly_warm|too_warm or null (overall, judge from their words)",
+ "weather": {"temp_f": number or null, "wind_mph": number or null, "rain": true/false/null},
+ "notes": "body parts that were cold/hot, sweat, anything useful, max 150 chars"}
+Reuse an existing wardrobe name when the athlete means that item (existing: %s). Only use weather numbers they state;
+'windy' with no number -> wind_mph 15, 'very windy' -> 25, 'calm' -> 2. Do not invent items.
+Athlete's description:
+"""
+
+def run_claude(prompt, timeout=120):
+    cmd = [CLAUDE, "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
+    if os.environ.get("COACH_MODEL"): cmd += ["--model", os.environ["COACH_MODEL"]]
+    with tempfile.TemporaryDirectory() as cwd:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0: raise ValueError(f"Claude Code failed: {(r.stderr or r.stdout).strip()[:200]}")
+    m = re.search(r"\{.*\}", r.stdout, re.S)
+    if not m: raise ValueError("could not read the reply")
+    return json.loads(m.group(0))
+
+def log_wore_text(text, date=None):
+    text = (text or "").strip()
+    if not text or len(text) > 1500: raise ValueError("describe the outfit in 1-1500 characters")
+    names = [w["name"] for w in store.list_wardrobe()]
+    p = run_claude(WORE_PROMPT % (json.dumps(names) if names else "none yet") + text)
+    items = [i for i in (p.get("items") or []) if isinstance(i, dict) and str(i.get("name", "")).strip()][:15]
+    if not items: raise ValueError("no clothing items found in the description")
+    felt = p.get("felt") if p.get("felt") in store.FELT else None
+    start = p.get("start") if isinstance(p.get("start"), str) and re.fullmatch(r"\d{2}:\d{2}", p["start"]) else None
+    wx = p.get("weather") if isinstance(p.get("weather"), dict) else {}
+    temp_c = None if not isinstance(wx.get("temp_f"), (int, float)) else (wx["temp_f"] - 32) * 5 / 9
+    wind_kph = None if not isinstance(wx.get("wind_mph"), (int, float)) else wx["wind_mph"] * 1.609344
+    rain_mm = None if wx.get("rain") is None else (1.0 if wx.get("rain") else 0.0)
+    existing = {n.lower(): n for n in names}; added, worn = [], []
+    for i in items:
+        nm = str(i["name"]).strip()[:60]
+        if nm.lower() in existing: worn.append(existing[nm.lower()]); continue
+        slot = i.get("slot") if i.get("slot") in store.SLOTS else "other"
+        store.add_wardrobe_item(nm, slot, source="http-text"); existing[nm.lower()] = nm; added.append(nm); worn.append(nm)
+    problems = [existing.get(str(i["name"]).strip()[:60].lower()) for i in items if i.get("problem") is True]
+    row = store.log_outfit(worn, date, (p.get("session") or None) and str(p["session"])[:60], start, felt,
+                           (str(p.get("notes") or "")[:150] or None), "http-text", temp_c, wind_kph, rain_mm, [x for x in problems if x])
+    row["items"] = json.loads(row["items"])
+    return {"saved": row, "added_to_wardrobe": added, "problem_items": [x for x in problems if x], "weather_stated": temp_c is not None}
+
 def log_food_text(text, date=None, time=None):
     saved = []
     try:
@@ -158,6 +204,8 @@ class H(BaseHTTPRequestHandler):
                 out = store.log_outfit(b["items"], b.get("date"), b.get("session"), b.get("start"), b.get("felt") or None, b.get("notes"), source="http")
             elif self.path == "/api/briefing/refresh":
                 return self._send(200, briefing.refresh())
+            elif self.path == "/api/wore":
+                return self._send(200, log_wore_text(b["text"], b.get("date")))
             elif self.path == "/api/undo":
                 out = store.delete_entry("meals", int(b["id"]))
             elif self.path == "/api/note": out = store.add_note(b["text"], b.get("date"), b.get("kind"), source="http")

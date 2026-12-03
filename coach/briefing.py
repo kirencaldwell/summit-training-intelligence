@@ -42,7 +42,7 @@ def facts(date=None):
             "wear": {"outdoor": wear.get("outdoor"), "band": wear.get("band"), "temp_f": c.get("avg_temp_f"),
                      "wind_mph": c.get("max_wind_mph"), "rain_mm": c.get("rain_mm"), "kit": wear.get("generic_kit"),
                      "yours": wear.get("from_your_wardrobe"), "notes": wear.get("notes"), "error": wear.get("error"),
-                     "advice": wear.get("advice")},
+                     "advice": wear.get("advice"), "past_outfits_at_similar_temp": wear.get("past_outfits_at_similar_temp")},
         })
     hours = [h for h in store.get_forecast(d, "06:00", "21:59")]
     weather = None
@@ -74,7 +74,7 @@ do not invent sessions, weather, or numbers. Temperatures are deg F, wind mph. S
 Rules: food advice must stay within the targets (never suggest eating below target_kcal on training days; never suggest losing faster than
 max_loss_kg_per_week). Not medical advice; constraints in the facts outrank you. If training load and the calorie target pull against
 each other, say so in "tensions" with a recommendation. Clothing: phrase the given kit/band for each outdoor session, prefer the athlete's own
-items ("yours"), add practical touches the table cannot (start cool, descents, spare gloves). Indoor sessions need no clothing advice.
+items ("yours"), add practical touches the table cannot (start cool, descents, spare gloves). past_outfits_at_similar_temp is what the athlete actually wore near this temperature and how it felt: lean on it (repeat what felt just right, fix what felt cold or warm). Indoor sessions need no clothing advice.
 Time of day matters: now_local is when you are writing. food.meals_eaten are already eaten, listed in the order they were logged (time when known); never suggest
 a meal that has already happened (a large evening entry is dinner). Late in the day, point fueling at what is genuinely left (a snack, or
 nothing) and at tomorrow. Sessions with status COMPLETED are done.

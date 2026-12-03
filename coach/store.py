@@ -250,14 +250,16 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
     if temp >= 28: notes.append("hot: bring water, consider sunscreen")
     if sport == "cycling" and wind >= 25: notes.append("windy: a wind-resistant outer layer matters more than extra insulation")
     ward = list_wardrobe(); picks = {}
-    for slot in kit:
-        fit = [w for w in ward if w["slot"] == slot and (w["min_c"] is None or w["min_c"] <= comfort) and (w["max_c"] is None or comfort <= w["max_c"])]
+    for slot in dict.fromkeys(list(kit) + [w["slot"] for w in ward]):
+        fit = [w for w in ward if w["slot"] == slot and (w["min_c"] is None or w["min_c"] - 2 <= temp) and (w["max_c"] is None or temp <= w["max_c"] + 2)]
         if wet and slot in ("outer", "mid"): fit = [w for w in fit if w["waterproof"]] or fit
         if fit: picks[slot] = [w["name"] for w in fit][:3]
     return {**out, "outdoor": True, "conditions": {"avg_temp_c": round(temp, 1), "avg_temp_f": round(temp * 9 / 5 + 32), "max_wind_kph": round(wind),
             "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob) if any(r["precip_prob"] is not None for r in rows) else None, "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
             "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
-            "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes}
+            "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes,
+            "past_outfits_at_similar_temp": [{"date": o["date"], "session": o["session"], "items": o["items"], "felt": o["felt"],
+                "temp_f": None if o["temp_c"] is None else round(o["temp_c"] * 9 / 5 + 32), "notes": o["notes"]} for o in similar_outfits(temp)]}
 
 
 def _c(f): return None if f is None or f == "" else (float(f) - 32) * 5 / 9
@@ -270,8 +272,12 @@ def add_wardrobe_item_f(name, slot, min_f=None, max_f=None, waterproof=False, wi
 
 FELT = {"too_cold", "slightly_cold", "just_right", "slightly_warm", "too_warm"}
 
-def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None, source="chat"):
-    """Record what was worn. Items are names (free text or wardrobe names). Weather at the time is attached when a forecast is stored."""
+OK_FELT = {"just_right", "slightly_cold", "slightly_warm"}
+
+def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None, source="chat",
+               temp_c=None, wind_kph=None, rain_mm=None, problem_items=None):
+    """Record what was worn. Weather: stated values win, else the stored forecast for that hour.
+    Items found in the wardrobe learn their range: the air temperatures where the outfit felt fine."""
     if isinstance(items, str): items = [i.strip() for i in items.split(",") if i.strip()]
     if not items or not isinstance(items, list): raise ValueError("items required")
     if felt and felt not in FELT: raise ValueError(f"felt must be one of {sorted(FELT)}")
@@ -280,8 +286,31 @@ def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None
         with conn() as c:
             r = c.execute("SELECT * FROM forecast WHERE hour=?", (f"{d}T{start[:2]}:00",)).fetchone()
         if r: wx = dict(temp_c=r["temp_c"], wind_kph=r["wind_kph"], rain_mm=r["precip_mm"])
-    return _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
-                                   notes=notes, source=source, **wx))
+    if temp_c is not None: wx["temp_c"] = _num(temp_c, "temp_c", -50, 50)
+    if wind_kph is not None: wx["wind_kph"] = _num(wind_kph, "wind_kph", 0, 200)
+    if rain_mm is not None: wx["rain_mm"] = _num(rain_mm, "rain_mm", 0, 300)
+    row = _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
+                                  notes=notes, source=source, **wx))
+    t = wx.get("temp_c")
+    if t is not None and felt in OK_FELT:
+        with conn() as c:
+            skip = {str(n).lower() for n in (problem_items or [])}
+            for name in items:
+                if str(name).lower() in skip: continue  # this item was the problem (e.g. cold hands -> gloves)
+                w = c.execute("SELECT * FROM wardrobe WHERE lower(name)=lower(?)", (str(name),)).fetchone()
+                if w:
+                    lo = t if w["min_c"] is None else min(w["min_c"], t)
+                    hi = t if w["max_c"] is None else max(w["max_c"], t)
+                    c.execute("UPDATE wardrobe SET min_c=?, max_c=?, updated_at=? WHERE id=?", (lo, hi, now(), w["id"]))
+    return row
+
+def similar_outfits(temp_c, within_c=3.5, limit=3):
+    """Past outfits worn at a similar air temperature, newest first."""
+    with conn() as c:
+        rows = _rows(c, "SELECT * FROM outfits WHERE temp_c BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT ?",
+                     (temp_c - within_c, temp_c + within_c, limit))
+    for r in rows: r["items"] = json.loads(r["items"])
+    return rows
 
 def list_outfits(limit=20):
     with conn() as c:
