@@ -6,7 +6,7 @@ token lives in ~/coach-data/token (created on first run, mode 600).
 """
 import json, os, re, secrets, shutil, subprocess, sys, tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import store
+import store, briefing
 
 BIND = os.environ.get("COACH_BIND", "127.0.0.1")
 PORT = int(os.environ.get("COACH_PORT", "8790"))
@@ -131,6 +131,9 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/": return self._send(200, PAGE, "text/html; charset=utf-8")
         if not self._authed(): return self._send(401, {"error": "unauthorized"})
         if self.path == "/api/today": return self._send(200, summary())
+        if self.path == "/api/briefing":
+            try: return self._send(200, briefing.get())
+            except ValueError as e: return self._send(502, {"error": str(e)})
         if self.path == "/api/wardrobe": return self._send(200, {"items": store.list_wardrobe(), "recent_outfits": store.list_outfits(8)})
         self._send(404, {"error": "not found"})
     def do_POST(self):
@@ -153,6 +156,8 @@ class H(BaseHTTPRequestHandler):
                 out = store.delete_entry("wardrobe", int(b["id"]))
             elif self.path == "/api/outfit":
                 out = store.log_outfit(b["items"], b.get("date"), b.get("session"), b.get("start"), b.get("felt") or None, b.get("notes"), source="http")
+            elif self.path == "/api/briefing/refresh":
+                return self._send(200, briefing.refresh())
             elif self.path == "/api/undo":
                 out = store.delete_entry("meals", int(b["id"]))
             elif self.path == "/api/note": out = store.add_note(b["text"], b.get("date"), b.get("kind"), source="http")
