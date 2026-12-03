@@ -224,11 +224,12 @@ const tools: Tool[] = [
   },
   {
     name: 'complete_session', description: 'Mark a session done by linking the activity ids that did it (from list_activities). Optionally save notes on how it went.',
-    input: obj({ id: { type: 'string' }, activity_ids: { type: 'array', items: { type: 'string' } }, notes: { type: 'string' } }, ['id', 'activity_ids']),
+    input: obj({ id: { type: 'string' }, activity_ids: { type: 'array', items: { type: 'string' } }, notes: { type: 'string' }, assessment: { type: 'string', description: 'Your written assessment of the session; shown on the completed session in the app' } }, ['id', 'activity_ids']),
     run: async (a) => {
       const done = await dataService.completeTrainingSession(String(a.id), a.activity_ids.map(String));
       const withNotes = typeof a.notes === 'string' ? await dataService.saveSessionNotes(String(a.id), a.notes) : done;
-      return briefSession(withNotes.session);
+      const withAssessment = typeof a.assessment === 'string' && a.assessment.trim() ? await dataService.saveSessionAssessment(String(a.id), a.assessment.trim().slice(0, 6000)) : withNotes;
+      return briefSession(withAssessment.session);
     },
   },
   {
@@ -264,14 +265,15 @@ const tools: Tool[] = [
     },
   },
   {
-    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags. Never fill a rating in yourself.',
-    input: obj({ id: { type: 'string' }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } }, ['id']),
+    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags, and your written assessment. Never fill a rating in yourself.',
+    input: obj({ id: { type: 'string' }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, assessment: { type: 'string', description: 'Your written assessment of how this activity fits the plan and goals; shown in the app\'s activity view' } }, ['id']),
     run: async (a) => {
       const u: Partial<Activity> = {};
       if (a.knee !== undefined) u.knee_discomfort_level = a.knee === null ? (null as unknown as undefined) : Number(a.knee);
       if (a.rpe !== undefined) u.perceived_exertion = a.rpe === null ? (null as unknown as undefined) : Number(a.rpe);
       if (typeof a.notes === 'string') u.effort_notes = a.notes;
       if (Array.isArray(a.tags)) u.tags = a.tags.map(String);
+      if (typeof a.assessment === 'string' && a.assessment.trim()) { u.coach_assessment = a.assessment.trim().slice(0, 6000); u.coach_assessment_at = new Date().toISOString(); }
       const { lp } = await load();
       return briefActivity(await dataService.updateActivity(String(a.id), u), lp);
     },

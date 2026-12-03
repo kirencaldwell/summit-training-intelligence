@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarDays, CheckCircle2, Info, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle2, Info, X } from 'lucide-react';
 import type { Activity, AthleteProfile, Goal, PMCDayPoint, TrainingSession } from '../types';
 import type { MunterParams } from '../lib/munter';
 import type { LoadProfile } from '../lib/trainingMath';
@@ -18,7 +18,6 @@ interface CoachBriefProps {
   goals: Goal[];
   profile: AthleteProfile;
   loadProfile?: LoadProfile;
-  onPlanWeek: () => void;
   /** Today's COROS sleep and recovery, when connected */
   readiness?: ReadinessSnapshot;
   /** Today's morning changes (or suggestions) to the plan, and what the athlete decides */
@@ -41,7 +40,7 @@ const readDismissed = (): Record<string, string> => {
 };
 
 /** The top of the Coach tab: today, how fit and fresh you are, and what needs attention, all worked out from your data. */
-export const CoachBrief: React.FC<CoachBriefProps> = ({ sessions, activities, pmc, goals, profile, loadProfile, onPlanWeek, readiness, morning, onMorningDecision, onNavigateTab }) => {
+export const CoachBrief: React.FC<CoachBriefProps> = ({ sessions, activities, pmc, goals, profile, loadProfile, readiness, morning, onMorningDecision, onNavigateTab }) => {
   const [munter, setMunter] = useState<Record<string, MunterParams>>({});
   useEffect(() => {
     let active = true;
@@ -71,7 +70,6 @@ export const CoachBrief: React.FC<CoachBriefProps> = ({ sessions, activities, pm
   const hiddenCount = Object.values(dismissed).filter((until) => until > todayKey).length;
 
   const run = (action: BriefAction) => {
-    if (action.kind === 'plan_week') return onPlanWeek();
     onNavigateTab(action.tab, action.target);
     if (action.target) scrollToTarget(action.target);
   };
@@ -170,7 +168,7 @@ export const CoachBrief: React.FC<CoachBriefProps> = ({ sessions, activities, pm
                   onClick={() => run(flag.action!)}
                   className="min-h-9 shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-100 hover:bg-white/10"
                 >
-                  {flag.action.kind === 'plan_week' ? <><Sparkles className="w-3.5 h-3.5 text-cyan-300" /> Plan the week</> : flag.action.label}
+                  {flag.action.label}
                 </button>
               )}
               <button

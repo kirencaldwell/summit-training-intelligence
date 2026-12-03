@@ -7,8 +7,6 @@ import { formatFeetFromMeters, formatMilesFromKm, formatMilesFromMeters } from '
 import { calculatePMC, resolveTss } from '../lib/trainingMath';
 import { DEFAULT_PMC_PRESET, PMC_PRESETS, describePmcRange, selectPmcRange, type PmcPreset } from '../lib/pmcRange';
 import { NextSessionsPreview, type AppTab } from './TrainingWeekSection';
-import { GoalReadinessPanel } from './GoalReadinessPanel';
-import type { GoalReadinessAssessment } from '../lib/goalReadiness';
 
 interface DashboardOverviewProps {
   profile: AthleteProfile;
@@ -21,7 +19,6 @@ interface DashboardOverviewProps {
   onOpenProfile?: () => void;
   /** Opens the home service's morning message */
   onOpenToday?: () => void;
-  onAssessGoalReadiness?: (goalId: string) => Promise<{ assessment: GoalReadinessAssessment; synced: boolean }>;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -34,7 +31,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onNavigateTab,
   onOpenProfile,
   onOpenToday,
-  onAssessGoalReadiness,
 }) => {
   const desktop = useIsDesktop();
   // The fitness chart has its own date range (default 90 days); the tiles above always use the recent 90 days
@@ -175,17 +171,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
           )}
         </div>
-      )}
-
-      {/* On-request holistic readiness for the priority goal */}
-      {priorityGoal && onAssessGoalReadiness && (
-        <details open={desktop} className="order-4 xl:order-2 group max-xl:rounded-2xl max-xl:border max-xl:border-white/10 max-xl:bg-slate-900/40 max-xl:px-4">
-          <summary className="xl:hidden cursor-pointer select-none list-none flex items-center justify-between min-h-11">
-            <span className="text-sm font-bold text-white">Goal readiness</span>
-            <span className="text-xs font-semibold text-cyan-400 group-open:hidden">Open</span>
-          </summary>
-          <div className="max-xl:pb-3"><GoalReadinessPanel goal={priorityGoal} onAssess={onAssessGoalReadiness} /></div>
-        </details>
       )}
 
       {/* PMC Key Performance Metrics */}
