@@ -365,3 +365,14 @@ def rename_wardrobe_item(id, new_name):
             if sub(items) != items or sub(probs) != probs:
                 c.execute("UPDATE outfits SET items=?, problem_items=? WHERE id=?", (json.dumps(sub(items)), json.dumps(sub(probs)), o["id"])); n += 1
     return {"renamed": old, "to": new_name, "outfits_updated": n}
+
+
+FEEL_SCORE = {"too_cold": -2, "slightly_cold": -1, "just_right": 0, "slightly_warm": 1, "too_warm": 2}
+
+def feel_history(limit=30):
+    """The last `limit` outfits that have a feeling, oldest first, with a score (-2 too cold .. +2 too warm)."""
+    with conn() as c:
+        rows = _rows(c, "SELECT date, session, felt, temp_c FROM outfits WHERE felt IS NOT NULL ORDER BY date DESC, id DESC LIMIT ?", (int(limit),))
+    rows.reverse()
+    for r in rows: r["score"] = FEEL_SCORE.get(r["felt"])
+    return rows

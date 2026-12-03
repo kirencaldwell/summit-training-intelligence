@@ -181,7 +181,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/briefing":
             try: return self._send(200, briefing.get())
             except ValueError as e: return self._send(502, {"error": str(e)})
-        if self.path == "/api/wardrobe": return self._send(200, {"items": store.list_wardrobe(), "recent_outfits": store.list_outfits(8)})
+        if self.path == "/api/wardrobe": return self._send(200, {"items": store.list_wardrobe(), "recent_outfits": store.list_outfits(8),
+                                                                 "feel_history": [{"d": r["date"], "s": r["score"]} for r in store.feel_history(30)]})
         self._send(404, {"error": "not found"})
     def do_POST(self):
         if not self._authed(): return self._send(401, {"error": "unauthorized"})
