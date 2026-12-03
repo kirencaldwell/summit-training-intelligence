@@ -19,6 +19,9 @@ export interface ReadinessAssessment {
   signals: number;
 }
 
+/** HRV outside this share of the athlete's baseline is a bad reading, not a body (202 ms against a usual 60) */
+const HRV_PLAUSIBLE = [0.4, 2.5] as const;
+
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : undefined;
@@ -29,25 +32,35 @@ export function assessReadiness(facts: ReadinessFacts, history: ReadinessSnapsho
   const past = history.filter((s) => s.date < today).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 14);
   let concern = 0;
   let signals = 0;
+  /** Which kinds of reading could be judged (sleep, HRV, resting HR, recovery, COROS's words): the level needs two */
+  const kinds = new Set<string>();
   const reasons: string[] = [];
   const flag = (points: number, text: string) => { concern += points; reasons.push(text); };
 
   if (facts.sleep_hours !== undefined) {
     signals += 1;
+    kinds.add('sleep');
     if (facts.sleep_hours < 5) flag(2, `only ${facts.sleep_hours} h of sleep`);
     else if (facts.sleep_hours < 6) flag(1, `${facts.sleep_hours} h of sleep, short`);
   }
-  if (facts.sleep_score !== undefined) {
+  // A score of 0 is what the watch sends when it recorded nothing, not a night of the worst sleep
+  if (facts.sleep_score !== undefined && facts.sleep_score <= 0) {
+    reasons.push('the sleep score reads 0, which means missing data, so it was ignored');
+  } else if (facts.sleep_score !== undefined) {
     signals += 1;
+    kinds.add('sleep');
     if (facts.sleep_score < 50) flag(2, `a poor sleep score (${facts.sleep_score})`);
     else if (facts.sleep_score < 65) flag(1, `a middling sleep score (${facts.sleep_score})`);
   }
   if (facts.hrv_ms !== undefined) {
     const own = median(past.map((s) => s.facts.hrv_ms).filter((v): v is number => v !== undefined));
     const base = facts.hrv_baseline_ms ?? (past.length >= 5 ? own : undefined);
-    if (base) {
+    const ratio = base ? facts.hrv_ms / base : undefined;
+    if (base && ratio !== undefined && (ratio < HRV_PLAUSIBLE[0] || ratio > HRV_PLAUSIBLE[1])) {
+      reasons.push(`HRV ${facts.hrv_ms} ms is implausible against your usual ${Math.round(base)}, so it was ignored`);
+    } else if (base && ratio !== undefined) {
       signals += 1;
-      const ratio = facts.hrv_ms / base;
+      kinds.add('hrv');
       if (ratio < 0.75) flag(2, `HRV ${facts.hrv_ms} ms, well under your usual ${Math.round(base)}`);
       else if (ratio < 0.88) flag(1, `HRV ${facts.hrv_ms} ms, under your usual ${Math.round(base)}`);
     }
@@ -56,6 +69,7 @@ export function assessReadiness(facts: ReadinessFacts, history: ReadinessSnapsho
     const own = median(past.map((s) => s.facts.resting_hr).filter((v): v is number => v !== undefined));
     if (past.length >= 5 && own !== undefined) {
       signals += 1;
+      kinds.add('resting_hr');
       const up = facts.resting_hr - own;
       if (up >= 8) flag(2, `resting heart rate ${facts.resting_hr}, ${Math.round(up)} above your usual`);
       else if (up >= 5) flag(1, `resting heart rate ${facts.resting_hr}, ${Math.round(up)} above your usual`);
@@ -63,16 +77,22 @@ export function assessReadiness(facts: ReadinessFacts, history: ReadinessSnapsho
   }
   if (facts.recovery_pct !== undefined) {
     signals += 1;
+    kinds.add('recovery');
     if (facts.recovery_pct < 30) flag(2, `recovery only ${facts.recovery_pct}%`);
     else if (facts.recovery_pct < 50) flag(1, `recovery ${facts.recovery_pct}%`);
   }
   // COROS's own words, when no figure said as much
   if (signals === 0 || concern === 0) {
     const bad = facts.notes.find((n) => /(low|poor|bad|tired|fatigu|exhaust|strained|overreach)/i.test(n.split(':')[1] ?? ''));
-    if (bad) { signals += 1; flag(2, `COROS rates it as ${bad.split(':')[1].trim().toLowerCase()}`); }
+    if (bad) { signals += 1; kinds.add('coros_words'); flag(2, `COROS rates it as ${bad.split(':')[1].trim().toLowerCase()}`); }
   }
 
-  const level: ReadinessLevel = signals === 0 ? 'unknown' : concern >= 4 ? 'poor' : concern >= 2 ? 'low' : 'good';
+  let level: ReadinessLevel = signals === 0 ? 'unknown' : concern >= 4 ? 'poor' : concern >= 2 ? 'low' : 'good';
+  // One reading alone is not enough to ease a session: it may be a bad sensor night, not a bad body
+  if ((level === 'low' || level === 'poor') && kinds.size < 2) {
+    reasons.push('only one kind of reading was usable, which is too little to ease a session on');
+    level = 'unknown';
+  }
   return { level, concern, reasons, signals };
 }
 

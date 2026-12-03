@@ -147,7 +147,7 @@ function readCorosText(text: string, today: string, set: (k: Exclude<keyof Readi
   for (const entry of dayEntries(text, today)) {
     const sleep = /(?:Daily Sleep|Sleep Summary:\s*\n\s*Total):\s*(\d{1,2})h(?:\s*(\d{1,2})\s*min)?/.exec(entry);
     if (sleep) set('sleep_hours', hoursFrom(Number(sleep[1]) * 60 + Number(sleep[2] ?? 0)));
-    set('sleep_score', within(/Sleep Score:\s*(\d{1,3})/.exec(entry)?.[1], 0, 100));
+    set('sleep_score', within(/Sleep Score:\s*(\d{1,3})/.exec(entry)?.[1], 1, 100)); // 0 means the watch recorded nothing
     const hrv = within(/HRV Avg:\s*(\d{1,3})\s*ms/.exec(entry)?.[1], 5, 300);
     if (hrv !== undefined) {
       set('hrv_ms', hrv);
@@ -178,7 +178,7 @@ export function extractReadiness(raw: Record<string, string>, today = getLocalDa
         if (n !== undefined) {
           if (/hrv|rmssd|heartratevariability/.test(name) && /baseline|normal|usual|mean|weekly|7.?day|seven/.test(name)) { if (n >= 5 && n <= 300) set('hrv_baseline_ms', Math.round(n)); }
           else if (/hrv|rmssd|heartratevariability/.test(name) && !/min|max|range|status|level|trend/.test(name)) { if (n >= 5 && n <= 300) set('hrv_ms', Math.round(n)); }
-          else if (/sleep/.test(name) && /score|quality/.test(name)) { if (n >= 0 && n <= 100) set('sleep_score', Math.round(n)); }
+          else if (/sleep/.test(name) && /score|quality/.test(name)) { if (n >= 1 && n <= 100) set('sleep_score', Math.round(n)); }
           else if (/sleep/.test(name) && /(duration|total|time|hours|minutes|seconds|length)/.test(name) && !/(deep|light|rem|awake|nap|start|end|bed|wake)/.test(name)) { set('sleep_hours', hoursFrom(n)); }
           else if (/(rest(ing)?_?(hr|heart)|rhr|restingheartrate)/.test(name)) { if (n >= 30 && n <= 110) set('resting_hr', Math.round(n)); }
           else if (/recover/.test(name) && !/(time|hour|minute|second|remain|full)/.test(name)) { if (n >= 0 && n <= 100) set('recovery_pct', Math.round(n)); }

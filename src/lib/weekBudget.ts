@@ -63,9 +63,19 @@ export interface WeekBudget {
   recent: { last_week_tss: number; usual_week_tss: number };
   /** Plain-language reasons for the numbers, shown to the athlete */
   reasons: string[];
+  /** Set when the lead goal's phase targets cannot be reached at a safe ramp: its name, so the plan can be redone */
+  replan_goal?: string;
 }
 
 const round = (n: number) => Math.round(n);
+
+const PRIORITY_RANK: Record<Goal['priority'], number> = { A_RACE: 0, B_RACE: 1, TRAINING_MILESTONE: 2 };
+/** The most CTL a week should add, and the needed rise past which a goal's phase targets are out of reach */
+const MAX_RAMP = 6;
+const UNREACHABLE_RAMP = MAX_RAMP * 1.5;
+/** The most a week may hold compared with the last one: after a lean stretch, and otherwise */
+const WEEK_JUMP_BELOW_MAINTENANCE = 1.5;
+const WEEK_JUMP = 1.3;
 
 /** Words in the athlete's own notes that mean the body is not at its best: illness, poor sleep, pain, exhaustion. */
 const UNWELL = /\b(ill|illness|sick|congest\w*|cold|flu|covid|fever|cough|infection|injur\w*|sore|soreness|pain|painful|hurt\w*|not sleeping|poor sleep|bad sleep|exhaust\w*|run down)\b/i;
@@ -140,18 +150,25 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
   // 1. The ramp the goals ask for, within a safe rate
   const active = goals.filter((g) => g.status === 'ACTIVE' && g.target_date && g.target_date >= weekStart);
   const progresses = active.map((g) => goalProgress(g, sorted, today)).filter((p) => p.neededRampPerWeek !== undefined);
-  progresses.sort((a, b) => (a.goal.target_date ?? '').localeCompare(b.goal.target_date ?? ''));
+  // The goal that sets the ramp is the most important one (A before B before a milestone), then the nearest in time:
+  // an injury or strength goal with a CTL target must not outrank the A goal just because its date comes first
+  progresses.sort((a, b) => (PRIORITY_RANK[a.goal.priority] ?? 3) - (PRIORITY_RANK[b.goal.priority] ?? 3) || (a.goal.target_date ?? '').localeCompare(b.goal.target_date ?? ''));
   const lead = progresses[0];
   let change = 2;
+  let replanGoal: string | undefined;
   if (lead?.neededRampPerWeek !== undefined) {
     change = lead.neededRampPerWeek;
     reasons.push(`${lead.goal.name} needs about ${change >= 0 ? '+' : ''}${change.toFixed(1)} CTL a week to reach ${lead.nextTarget?.phase ?? 'its next phase'} on time.`);
+    if (change > UNREACHABLE_RAMP) {
+      replanGoal = lead.goal.name;
+      reasons.push(`That is more than fitness can safely rise (+${MAX_RAMP} a week at most): the phase dates of ${lead.goal.name} no longer fit where you are, so the plan needs a replan. This week is held to a safe build instead.`);
+    }
   } else if (active.length > 0) {
     reasons.push('No goal phase with a fitness target is under way yet, so the week aims for a gentle build.');
   } else {
     reasons.push('There is no active goal with a date, so the week aims for a gentle build.');
   }
-  let cap = 6;
+  let cap = MAX_RAMP;
   if (recentRamp > 4.5) {
     cap = 3.5;
     reasons.push(`Fitness has been rising ${recentRamp.toFixed(1)} CTL a week, so this week consolidates (cap +3.5).`);
@@ -187,8 +204,10 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
   // so the week eases back in at part of the usual load instead of jumping to the full ramp
   const weekTss = (from: string) => sorted.filter((p) => p.date >= from && p.date <= addDaysToDateOnly(from, 6)).reduce((a, p) => a + p.tss, 0);
   const lastWeekTss = weekTss(addDaysToDateOnly(weekStart, -7));
-  const usualWeekTss = [14, 21, 28].map((d) => weekTss(addDaysToDateOnly(weekStart, -d))).filter((x) => x > 0);
-  const usual = usualWeekTss.length ? usualWeekTss.reduce((a, b) => a + b, 0) / usualWeekTss.length : 0;
+  // A usual week is read from the best of the weeks 2-8 back, not the plain average of the nearest ones: an illness or
+  // a break has already deflated the nearest weeks, and a baseline built from them stops the easing-back rule firing
+  const earlierWeeks = [14, 21, 28, 35, 42, 49, 56].map((d) => weekTss(addDaysToDateOnly(weekStart, -d))).filter((x) => x > 0).sort((a, b) => b - a).slice(0, 3);
+  const usual = earlierWeeks.length ? earlierWeeks.reduce((a, b) => a + b, 0) / earlierWeeks.length : 0;
   const droppedOff = usual >= 150 && lastWeekTss < usual * 0.5;
   const unwell = UNWELL.test(checkIn.notes);
   let easingBack = false;
@@ -203,6 +222,17 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
           ? `Last week held only ${round(lastWeekTss)} TSS against a usual ${round(usual)}${unwell ? ' and your notes mention feeling unwell' : ''}, so this week eases back in at about ${round(share * 100)}% of usual (${round(cap)} TSS) with one hard day at most, before the build resumes.`
           : `Your notes mention feeling unwell or sore, so this week is held to about ${round(share * 100)}% of a usual week (${round(cap)} TSS) with one hard day at most.`,
       );
+      change = (target / 7 - ctl) * WEEK_CTL_FACTOR;
+    }
+  }
+
+  // No week should hold far more than the one before it, whatever the goal's ramp asks for: the jump is what injures
+  if (lastWeekTss >= 50 && !easingBack) {
+    const belowMaintenance = lastWeekTss < 7 * ctl;
+    const limit = lastWeekTss * (belowMaintenance ? WEEK_JUMP_BELOW_MAINTENANCE : WEEK_JUMP);
+    if (target > limit) {
+      reasons.push(`Last week held ${round(lastWeekTss)} TSS${belowMaintenance ? `, under the ${round(7 * ctl)} it takes to hold CTL ${round(ctl)}` : ''}, so this week is limited to ${round((belowMaintenance ? WEEK_JUMP_BELOW_MAINTENANCE : WEEK_JUMP) * 100 - 100)}% more (${round(limit)} TSS) instead of ${round(target)}.`);
+      target = limit;
       change = (target / 7 - ctl) * WEEK_CTL_FACTOR;
     }
   }
@@ -253,6 +283,7 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
     slots,
     recent: { last_week_tss: round(lastWeekTss), usual_week_tss: round(usual) },
     reasons,
+    replan_goal: replanGoal,
   };
 }
 
