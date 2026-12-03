@@ -227,7 +227,7 @@ export function buildWeekBudget({ checkIn, pmc, goals, sessions, today = getLoca
   }
 
   // No week should hold far more than the one before it, whatever the goal's ramp asks for: the jump is what injures
-  if (lastWeekTss >= 50 && !easingBack) {
+  if (lastWeekTss >= 50) {
     const belowMaintenance = lastWeekTss < 7 * ctl;
     const limit = lastWeekTss * (belowMaintenance ? WEEK_JUMP_BELOW_MAINTENANCE : WEEK_JUMP);
     if (target > limit) {

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { config } from './config';
 import { notify, preview, signIn, status, tick } from './job';
 import { trainingSummary } from './summary';
+import { mcpRequest } from './mcp';
 
 /**
  * The home service: the morning check on a schedule, with a notification through Home Assistant.
@@ -12,12 +13,14 @@ import { trainingSummary } from './summary';
  *   POST /run          try now (still once a day)
  *   POST /test-notify  send a test notification
  *   POST /preview      send today's notification as it would read now; changes nothing
+ *   POST /mcp          the coach's tools for Claude Code (MCP over HTTP); needs the MCP_TOKEN bearer token
  * It has no sign-in: publish the port to this machine only (see docker-compose.yml).
  */
 createServer((req, res) => {
   const send = (code: number, body: unknown) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
   // A web page elsewhere must not be able to trigger anything through a browser on this machine
   if (req.method === 'POST' && req.headers.origin) return send(403, { error: 'Not allowed from a browser.' });
+  if (req.url === '/mcp') return void mcpRequest(req as never, send, config.mcpToken).catch((err) => send(500, { error: err.message }));
   if (req.method === 'GET' && req.url === '/health') return send(200, { ok: !status.lastError, dryRun: config.dryRun, ...status });
   if (req.method === 'GET' && req.url === '/summary') return void signIn().then(trainingSummary).then((s) => send(200, s), (err) => send(502, { error: err.message }));
   if (req.method === 'POST' && req.url === '/run') return void tick(true).then(() => send(200, status));

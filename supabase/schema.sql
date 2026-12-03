@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS public.activities (
   gear_notes TEXT,
   pack_weight_kg NUMERIC(4,2), -- For weighted hiking/scrambling/skimo
   perceived_exertion INTEGER CHECK (perceived_exertion BETWEEN 1 AND 10),
-  knee_discomfort_level INTEGER CHECK (knee_discomfort_level BETWEEN 0 AND 10) DEFAULT 0,
+  knee_discomfort_level INTEGER CHECK (knee_discomfort_level BETWEEN 0 AND 10), -- null = not rated (never default to 0: unrated would read as pain-free)
 
   -- AI coach assessment of how the activity fits the plan and goals
   coach_assessment TEXT,
@@ -193,6 +193,11 @@ ALTER TABLE public.training_sessions
   ADD COLUMN IF NOT EXISTS coach_assessment_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS auto_score JSONB,
   ADD COLUMN IF NOT EXISTS completion_notes TEXT;
+
+-- Knee rating: "not rated" must be null, not 0. Older databases defaulted every activity to 0, so those zeros are unrated
+-- (only run the UPDATE once, on an account that has never set a knee rating on purpose).
+ALTER TABLE public.activities ALTER COLUMN knee_discomfort_level DROP DEFAULT;
+-- UPDATE public.activities SET knee_discomfort_level = NULL WHERE knee_discomfort_level = 0;
 
 -- Munter travel parameters (climb / descent / flat pace) estimated per hiking or ski activity
 ALTER TABLE public.activities

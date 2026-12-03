@@ -28,6 +28,15 @@ The service asks Claude Code (`claude -p`), on the athlete's Claude subscription
 no tools and none of the service's other secrets. Calls count against the subscription's usage limits. The app on
 Vercel still uses the API.
 
+## The Summit MCP
+
+`POST /mcp` on the same port is an MCP server (streamable HTTP, one JSON reply per POST) that lets a Claude Code session read and
+write the athlete's account: goals, planned sessions, activities, profile, plus software-computed zones, the weekly load budget,
+readiness, goal conflicts and commute stats. The app shows whatever it writes. It is off unless `MCP_TOKEN` is set in `.env`
+and needs `Authorization: Bearer <MCP_TOKEN>`. The port is still published to the mini PC only.
+
+Register it where Claude Code runs: `claude mcp add --transport http --scope local summit http://127.0.0.1:8787/mcp --header "Authorization: Bearer $(cat ~/coach-data/summit_mcp_token)"`.
+
 ## Setup
 
 Do these in order. The app changes must be live before the service runs: an older app does not know that another
