@@ -142,7 +142,6 @@ def update_entry(table, id, fields):
         vals = [json.dumps(v) if isinstance(v, list) else v for v in fields.values()]
         c.execute(f"UPDATE {table} SET {','.join(k+'=?' for k in fields)}, updated_at=? WHERE id=?", [*vals, now(), id])
         out = dict(c.execute(f"SELECT * FROM {table} WHERE id=?", (id,)).fetchone())
-    if table == "outfits": out["relearned"] = relearn_wardrobe_ranges()
     return out
 
 def delete_entry(table, id):
@@ -153,7 +152,6 @@ def delete_entry(table, id):
         c.execute("INSERT INTO audit(at,action,tbl,row_id,before) VALUES(?,?,?,?,?)", (now(), "delete", table, id, json.dumps(dict(before))))
         c.execute(f"DELETE FROM {table} WHERE id=?", (id,))
     out = {"deleted": dict(before)}
-    if table == "outfits": out["relearned"] = relearn_wardrobe_ranges()
     return out
 
 def training_summary(url=None):
@@ -256,17 +254,19 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
     if sport == "cycling" and temp < 10 and duration_min <= 30: notes.append("short ride: hands, feet and ears feel the cold before the core")
     if temp >= 28: notes.append("hot: bring water, consider sunscreen")
     if sport == "cycling" and wind >= 25: notes.append("windy: a wind-resistant outer layer matters more than extra insulation")
-    ward = list_wardrobe(); picks = {}
-    for slot in dict.fromkeys(list(kit) + [w["slot"] for w in ward]):
-        fit = [w for w in ward if w["slot"] == slot and (w["min_c"] is None or w["min_c"] - 2 <= temp) and (w["max_c"] is None or temp <= w["max_c"] + 2)]
-        if wet and slot in ("outer", "mid"): fit = [w for w in fit if w["waterproof"]] or fit
-        if fit: picks[slot] = [w["name"] for w in fit][:3]
+    sim = similar_outfits(temp, wind, wet)
+    scores = [FEEL_SCORE[o["felt"]] for o in sim if o["felt"] in FEEL_SCORE]
+    lean = None if not scores else round(sum(scores) / len(scores), 1)
+    worn = times_worn(); wardrobe = {}
+    for w in list_wardrobe(): wardrobe.setdefault(w["slot"], []).append(w["name"] + (f" (worn {worn.get(w['name'].lower(), 0)}x)" if worn.get(w["name"].lower()) else ""))
     return {**out, "outdoor": True, "conditions": {"avg_temp_c": round(temp, 1), "avg_temp_f": round(temp * 9 / 5 + 32), "max_wind_kph": round(wind),
             "max_wind_mph": round(wind / 1.609), "rain_chance_pct": int(prob) if any(r["precip_prob"] is not None for r in rows) else None, "rain_mm": round(rain_mm, 1), "hours_used": [r["hour"] for r in rows]},
             "assumptions": {"intensity": inten, "feels_like_c": round(feels, 1), "comfort_c_after_warmup": round(comfort, 1), "own_speed_kph": speed},
-            "band": label, "generic_kit": kit, "from_your_wardrobe": picks or "wardrobe empty or nothing matched this temperature", "notes": notes,
-            "past_outfits_at_similar_temp": [{"date": o["date"], "session": o["session"], "items": o["items"], "felt": o["felt"],
-                "temp_f": None if o["temp_c"] is None else round(o["temp_c"] * 9 / 5 + 32), "notes": o["notes"]} for o in similar_outfits(temp)]}
+            "band": label, "generic_kit": kit, "notes": notes, "your_wardrobe": wardrobe,
+            "similar_past_outfits": [{"date": o["date"], "session": o["session"], "items": o["items"], "felt": o["felt"],
+                "problem_items": o["problem_items"], "temp_f": round(o["temp_c"] * 9 / 5 + 32),
+                "wind_mph": None if o["wind_kph"] is None else round(o["wind_kph"] / 1.609), "notes": o["notes"], "distance": o["distance"]} for o in sim],
+            "lean_at_similar_conditions": lean}
 
 
 def _c(f): return None if f is None or f == "" else (float(f) - 32) * 5 / 9
@@ -298,26 +298,30 @@ def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None
     if rain_mm is not None: wx["rain_mm"] = _num(rain_mm, "rain_mm", 0, 300)
     row = _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
                                   notes=notes, source=source, problem_items=json.dumps([str(i) for i in (problem_items or [])]), **wx))
-    t = wx.get("temp_c")
-    if t is not None and felt in OK_FELT:
-        with conn() as c:
-            skip = {str(n).lower() for n in (problem_items or [])}
-            for name in items:
-                if str(name).lower() in skip: continue  # this item was the problem (e.g. cold hands -> gloves)
-                w = c.execute("SELECT * FROM wardrobe WHERE lower(name)=lower(?)", (str(name),)).fetchone()
-                if w:
-                    lo = t if w["min_c"] is None else min(w["min_c"], t)
-                    hi = t if w["max_c"] is None else max(w["max_c"], t)
-                    c.execute("UPDATE wardrobe SET min_c=?, max_c=?, updated_at=? WHERE id=?", (lo, hi, now(), w["id"]))
     return row
 
-def similar_outfits(temp_c, within_c=3.5, limit=3):
-    """Past outfits worn at a similar air temperature, newest first."""
+def similar_outfits(temp_c, wind_kph=None, rain=None, limit=5, max_distance=3.0):
+    """Past outfits (with a feeling) from the most similar conditions, nearest first.
+    distance = |dT| / 3 C + |dWind| / 12 kph + 1 if rain differs; a whole outfit is the unit, not single items."""
     with conn() as c:
-        rows = _rows(c, "SELECT * FROM outfits WHERE temp_c BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT ?",
-                     (temp_c - within_c, temp_c + within_c, limit))
-    for r in rows: r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
-    return rows
+        rows = _rows(c, "SELECT * FROM outfits WHERE temp_c IS NOT NULL AND felt IS NOT NULL")
+    out = []
+    for r in rows:
+        dist = abs(r["temp_c"] - temp_c) / 3
+        if wind_kph is not None and r["wind_kph"] is not None: dist += abs(r["wind_kph"] - wind_kph) / 12
+        if rain is not None and r["rain_mm"] is not None: dist += 1 if (r["rain_mm"] >= 0.5) != bool(rain) else 0
+        if dist <= max_distance:
+            r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
+            r["distance"] = round(dist, 2); out.append(r)
+    out.sort(key=lambda r: (r["distance"], r["date"]))
+    return out[:limit]
+
+def times_worn():
+    counts = {}
+    with conn() as c:
+        for o in c.execute("SELECT items FROM outfits"):
+            for n in json.loads(o["items"]): counts[n.lower()] = counts.get(n.lower(), 0) + 1
+    return counts
 
 def list_outfits(limit=20):
     with conn() as c:
@@ -325,26 +329,6 @@ def list_outfits(limit=20):
     for r in rows: r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
     return rows
 
-
-def relearn_wardrobe_ranges():
-    """Recompute each item's range from all outfits that felt fine (problem items excluded).
-    Items never worn in such an outfit keep whatever range they have (e.g. set by hand)."""
-    seen = {}
-    with conn() as c:
-        for o in c.execute("SELECT * FROM outfits WHERE temp_c IS NOT NULL"):
-            if o["felt"] not in OK_FELT: continue
-            skip = {x.lower() for x in json.loads(o["problem_items"] or "[]")}
-            for n in json.loads(o["items"]):
-                if n.lower() in skip: continue
-                lo, hi = seen.get(n.lower(), (o["temp_c"], o["temp_c"]))
-                seen[n.lower()] = (min(lo, o["temp_c"]), max(hi, o["temp_c"]))
-        changed = 0
-        for w in c.execute("SELECT * FROM wardrobe").fetchall():
-            if w["name"].lower() in seen:
-                lo, hi = seen[w["name"].lower()]
-                if (w["min_c"], w["max_c"]) != (lo, hi):
-                    c.execute("UPDATE wardrobe SET min_c=?, max_c=?, updated_at=? WHERE id=?", (lo, hi, now(), w["id"])); changed += 1
-    return {"items_updated": changed}
 
 def rename_wardrobe_item(id, new_name):
     """Rename an item and the same name in every logged outfit."""

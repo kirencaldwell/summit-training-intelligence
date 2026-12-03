@@ -41,8 +41,9 @@ def facts(date=None):
             "start_assumed": start,
             "wear": {"outdoor": wear.get("outdoor"), "band": wear.get("band"), "temp_f": c.get("avg_temp_f"),
                      "wind_mph": c.get("max_wind_mph"), "rain_mm": c.get("rain_mm"), "kit": wear.get("generic_kit"),
-                     "yours": wear.get("from_your_wardrobe"), "notes": wear.get("notes"), "error": wear.get("error"),
-                     "advice": wear.get("advice"), "past_outfits_at_similar_temp": wear.get("past_outfits_at_similar_temp")},
+                     "notes": wear.get("notes"), "error": wear.get("error"),
+                     "advice": wear.get("advice"), "your_wardrobe": wear.get("your_wardrobe"),
+                     "similar_past_outfits": wear.get("similar_past_outfits"), "lean_at_similar_conditions": wear.get("lean_at_similar_conditions")},
         })
     hours = [h for h in store.get_forecast(d, "06:00", "21:59")]
     weather = None
@@ -73,11 +74,10 @@ PROMPT = """You are the athlete's coach writing a short daily briefing for a pho
 do not invent sessions, weather, or numbers. Temperatures are deg F, wind mph. Session start times are guesses (start_assumed).
 Rules: food advice must stay within the targets (never suggest eating below target_kcal on training days; never suggest losing faster than
 max_loss_kg_per_week). Not medical advice; constraints in the facts outrank you. If training load and the calorie target pull against
-each other, say so in "tensions" with a recommendation. Clothing: phrase the given kit/band for each outdoor session, prefer the athlete's own
-items ("yours"), add practical touches the table cannot (start cool, descents, spare gloves). past_outfits_at_similar_temp is what the athlete actually wore near this temperature and how it felt: lean on it (repeat what felt just right, fix what felt cold or warm). Indoor sessions need no clothing advice.
-Time of day matters: now_local is when you are writing. food.meals_eaten are already eaten, listed in the order they were logged (time when known); never suggest
-a meal that has already happened (a large evening entry is dinner). Late in the day, point fueling at what is genuinely left (a snack, or
-nothing) and at tomorrow. Sessions with status COMPLETED are done.
+each other, say so in "tensions" with a recommendation. Clothing: recommend a specific outfit for each outdoor session from your_wardrobe. Anchor on similar_past_outfits (nearest first; whole
+outfits with how they felt): repeat one that felt just right; if similar outfits were too warm (lean > 0), drop or swap the layer named in
+problem_items/notes; if too cold, add or swap warmer. Name the past outfit you based it on in a few words. Use the generic kit only when there
+is no history. Indoor sessions need no clothing advice.
 Be concrete and brief: each string at most 200 characters.
 Reply with ONLY this JSON object:
 {"headline": "one sentence for the day",
