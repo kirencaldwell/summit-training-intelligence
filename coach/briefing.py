@@ -55,12 +55,14 @@ def facts(date=None):
         constraints = [r["text"] for r in c.execute("SELECT text FROM notes WHERE kind IN ('constraint','goal') ORDER BY id DESC LIMIT 8")]
     fit = summary.get("fitness") or {}
     return {
-        "date": d, "sessions": out_sessions,
+        "date": d, "now_local": dt.datetime.now(store.TZ).strftime("%H:%M"), "sessions": out_sessions,
         "tomorrow": [{"title": s["title"], "minutes": s["minutes"], "target_tss": s.get("target_tss")}
                      for s in summary["next_7_days"] if s["date"] == tomorrow],
         "weather": weather,
         "food": {"target_kcal": t.get("kcal"), "target_protein_g": t.get("protein_g"), "max_loss_kg_per_week": t.get("max_loss_kg_per_week"),
-                 "so_far_kcal": tot["kcal"], "so_far_protein_g": tot["protein_g"], "meals_logged": len(day["meals"])},
+                 "so_far_kcal": tot["kcal"], "so_far_protein_g": tot["protein_g"], "meals_logged": len(day["meals"]),
+                 "meals_eaten": [{"time": m["time"], "what": (m["description"] or "")[:90],
+                                  "kcal": m["kcal"], "protein_g": m["protein_g"]} for m in day["meals"]]},
         "weight": {"mean_7d_lb": _lb(trend.get("mean_last_7d")), "slope_lb_per_week": None if trend.get("slope_kg_per_week") is None
                    else round(trend["slope_kg_per_week"] / 0.45359237, 2), "days_with_data": trend.get("days_with_data")},
         "fitness": {"ctl": fit.get("ctl"), "atl": fit.get("atl"), "form_tsb": fit.get("form_tsb")},
@@ -73,6 +75,9 @@ Rules: food advice must stay within the targets (never suggest eating below targ
 max_loss_kg_per_week). Not medical advice; constraints in the facts outrank you. If training load and the calorie target pull against
 each other, say so in "tensions" with a recommendation. Clothing: phrase the given kit/band for each outdoor session, prefer the athlete's own
 items ("yours"), add practical touches the table cannot (start cool, descents, spare gloves). Indoor sessions need no clothing advice.
+Time of day matters: now_local is when you are writing. food.meals_eaten are already eaten, listed in the order they were logged (time when known); never suggest
+a meal that has already happened (a large evening entry is dinner). Late in the day, point fueling at what is genuinely left (a snack, or
+nothing) and at tomorrow. Sessions with status COMPLETED are done.
 Be concrete and brief: each string at most 200 characters.
 Reply with ONLY this JSON object:
 {"headline": "one sentence for the day",
