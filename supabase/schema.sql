@@ -194,6 +194,9 @@ ALTER TABLE public.training_sessions
   ADD COLUMN IF NOT EXISTS auto_score JSONB,
   ADD COLUMN IF NOT EXISTS completion_notes TEXT;
 
+-- What a planned session is for: "<goal name>: <weekly contract item>", shown on the session and matched in the This week panel
+ALTER TABLE public.training_sessions ADD COLUMN IF NOT EXISTS purpose TEXT;
+
 -- Knee rating: "not rated" must be null, not 0. Older databases defaulted every activity to 0, so those zeros are unrated
 -- (only run the UPDATE once, on an account that has never set a knee rating on purpose).
 ALTER TABLE public.activities ALTER COLUMN knee_discomfort_level DROP DEFAULT;
