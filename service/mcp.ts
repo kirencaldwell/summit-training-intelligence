@@ -39,7 +39,7 @@ async function load() {
 }
 
 const briefSession = (s: TrainingSession) => ({
-  id: s.id, date: s.session_date, title: s.title, sport: s.sport_type, minutes: s.duration_minutes, focus: s.focus, details: s.details,
+  id: s.id, date: s.session_date, title: s.title, sport: s.sport_type, minutes: s.duration_minutes, focus: s.focus, purpose: s.purpose ?? null, details: s.details,
   target_tss: s.target_tss ?? null, status: s.status, linked_activity_ids: s.completed_activity_ids ?? [], completion_notes: s.completion_notes ?? null,
 });
 
@@ -79,6 +79,8 @@ function sessionFields(a: Args): Partial<TrainingSession> {
   if (a.minutes !== undefined) { const m = Math.round(Number(a.minutes)); if (!(m > 0 && m <= 720)) throw new Error('minutes must be 1-720'); out.duration_minutes = m; }
   if (typeof a.focus === 'string') out.focus = a.focus.slice(0, 80);
   if (typeof a.details === 'string') out.details = a.details.slice(0, 1500);
+  if (a.purpose === null) out.purpose = null;
+  else if (typeof a.purpose === 'string') out.purpose = a.purpose.trim().slice(0, 140) || null;
   if (a.target_tss !== undefined) { const t = Math.round(Number(a.target_tss)); if (!(t >= 0 && t <= 1000)) throw new Error('target_tss must be 0-1000'); out.target_tss = t; }
   if (a.status !== undefined) { if (!['PROPOSED', 'ACCEPTED', 'COMPLETED', 'DECLINED'].includes(a.status)) throw new Error('bad status'); out.status = a.status; }
   return out;
@@ -207,7 +209,7 @@ const tools: Tool[] = [
   },
   {
     name: 'create_session', description: 'Add a planned session (status ACCEPTED unless you say otherwise, so it shows on the athlete\'s plan). State measurable targets in details, and use the bpm and watts from get_zones for any zone named.',
-    input: obj({ date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED'] } }, ['date', 'title', 'sport', 'minutes', 'details']),
+    input: obj({ date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, purpose: { type: ['string', 'null'], description: 'What the session is for, written exactly "<goal name>: <weekly contract item name>" (from get_weekly_review contract), so the app can tick the checklist; null to clear' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED'] } }, ['date', 'title', 'sport', 'minutes', 'details']),
     run: async (a) => {
       const f = sessionFields(a);
       const [saved] = await dataService.saveTrainingSessions([{ id: '', status: 'ACCEPTED', focus: '', target_tss: Math.round((f.duration_minutes! / 60) * 50), ...f } as TrainingSession]);
@@ -216,7 +218,7 @@ const tools: Tool[] = [
   },
   {
     name: 'update_session', description: 'Change a planned session (any of date, title, sport, minutes, focus, details, target_tss, status).',
-    input: obj({ id: { type: 'string' }, date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED', 'DECLINED'] } }, ['id']),
+    input: obj({ id: { type: 'string' }, date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, purpose: { type: ['string', 'null'], description: 'What the session is for, written exactly "<goal name>: <weekly contract item name>" (from get_weekly_review contract), so the app can tick the checklist; null to clear' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED', 'DECLINED'] } }, ['id']),
     run: async (a) => { const s = await sessionById(String(a.id)); const [saved] = await dataService.saveTrainingSessions([{ ...s, ...sessionFields(a) }]); return briefSession(saved); },
   },
   {

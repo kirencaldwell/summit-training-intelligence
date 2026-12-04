@@ -99,6 +99,7 @@ export const TrainingWeekSection: React.FC<TrainingWeekSectionProps> = ({
               </p>
               <h3 className="mt-1 text-sm font-bold text-white">{session.title}</h3>
               <p className="mt-1 text-xs text-slate-400">{session.focus}</p>
+              {session.purpose && <p className="mt-1 text-[11px] font-semibold text-cyan-300/80">For: {session.purpose}</p>}
             </div>
             <span className={`shrink-0 text-[10px] font-semibold ${session.status === 'COMPLETED' ? 'text-emerald-300' : session.session_date < today ? 'text-amber-300' : 'text-cyan-300'}`}>
               {session.status === 'COMPLETED' ? 'Completed' : session.session_date === today ? 'Today' : session.session_date < today ? (variant === 'log' && session.session_date < getWeekStartDate(today) ? 'Missed' : 'Not done yet') : 'Planned'}

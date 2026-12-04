@@ -155,6 +155,8 @@ export interface TrainingSession {
   focus: string;
   details: string;
   target_tss?: number;
+  /** Which goal and weekly-contract item this session serves, written "<goal name>: <metric name>" */
+  purpose?: string | null;
   status: TrainingSessionStatus;
   /** Activities the athlete linked when marking the session complete */
   completed_activity_ids?: string[];
