@@ -1,336 +1,227 @@
 {
-  "version": 1,
-  "minor_version": 1,
-  "key": "lovelace.coach_log",
-  "data": {
-    "config": {
-      "title": "Coach",
-      "views": [
+  "title": "Coach",
+  "views": [
+    {
+      "title": "Today",
+      "path": "today",
+      "icon": "mdi:calendar-today",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
         {
-          "title": "Today",
-          "path": "today",
-          "icon": "mdi:calendar-today",
-          "type": "sections",
-          "max_columns": 2,
-          "sections": [
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
             {
-              "type": "grid",
-              "column_span": 2,
-              "cards": [
+              "type": "heading",
+              "heading": "Today",
+              "icon": "mdi:calendar-today"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% if tp.headline %}### {{ tp.headline }}\n{% endif %}{% set w = f.weather %}{% if w %}**Weather today:** {{ w.min_f }}\u2013{{ w.max_f }}\u00b0F, wind up to {{ w.wind_max_mph }} mph{% if w.rain_mm and w.rain_mm > 0 %}, rain ~{{ w.rain_mm }} mm{% else %}, dry{% endif %}{% else %}Forecast not available yet.{% endif %}\n\n{% if b.date and b.date != now().strftime('%Y-%m-%d') %}*This briefing is for {{ b.date }}. Tap Refresh for today.*{% endif %}{% for t in tp.tensions or [] %}\n> \u26a0\ufe0f {{ t }}{% endfor %}"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set s = states('input_text.coach_status') %}{% if s not in ['', 'unknown'] %}**{{ s }}**{% endif %}",
+              "visibility": [
                 {
-                  "type": "heading",
-                  "heading": "Today",
-                  "icon": "mdi:calendar-today"
-                },
+                  "condition": "state",
+                  "entity": "input_text.coach_status",
+                  "state_not": ""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Training",
+              "icon": "mdi:bike"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% for s in f.sessions or [] %}**{{ s.title }}**{% if s.status == 'COMPLETED' %} \u2705{% endif %}  \n{{ s.focus }}{% if s.target_tss %} \u00b7 TSS {{ s.target_tss }}{% endif %}  \n<small>{{ s.details }}</small>\n\n{% else %}Rest day: nothing planned.\n\n{% endfor %}{% for n in tp.training or [] %}- {{ n }}\n{% endfor %}{% if f.tomorrow %}\n**Tomorrow:** {% for s in f.tomorrow %}{{ s.title }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "What to wear",
+              "icon": "mdi:tshirt-crew"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% set adv = tp.wear or [] %}{% for s in f.sessions or [] %}{% if s.status != 'COMPLETED' %}**{{ s.title }}** <small>(~{{ s.start_assumed }}{% if s.wear.temp_f is not none %}, {{ s.wear.temp_f }}\u00b0F, wind {{ s.wear.wind_mph }} mph{% endif %})</small>  \n{% set a = adv | selectattr('session','eq',s.title) | map(attribute='advice') | list %}{% if a %}{{ a[0] }}{% elif s.wear.outdoor == false %}Indoor: no weather layers.{% elif s.wear.kit %}{% for k,v in s.wear.kit.items() %}{{ k }}: {{ v }}{% if not loop.last %} \u00b7 {% endif %}{% endfor %}{% else %}{{ s.wear.error or 'No forecast for this time.' }}{% endif %}\n\n{% endif %}{% else %}No sessions today.{% endfor %}"
+            },
+            {
+              "type": "button",
+              "name": "Log what I wore",
+              "icon": "mdi:human-handsup",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/local_coach_outfit"
+              },
+              "grid_options": {
+                "columns": "full",
+                "rows": 1
+              }
+            },
+            {
+              "type": "heading",
+              "heading": "Fuel",
+              "icon": "mdi:food-apple"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% set a = states.sensor.coach_today.attributes %}{% set t = a.meal_totals or {} %}{% set g = a.targets or {} %}**{{ t.kcal | default(0) | round | int }}{% if g.kcal %} / {{ g.kcal | int }}{% endif %} kcal \u00b7 {{ t.protein_g | default(0) | round | int }}{% if g.protein_g %} / {{ g.protein_g | int }}{% endif %} g protein so far**\n\n{% for n in tp.fueling or [] %}- {{ n }}\n{% else %}Tips appear after the morning briefing.{% endfor %}"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "type": "button",
+              "name": "Refresh briefing",
+              "icon": "mdi:refresh",
+              "show_name": true,
+              "show_icon": true,
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "script.coach_refresh_briefing"
+              },
+              "grid_options": {
+                "columns": "full",
+                "rows": 1
+              }
+            },
+            {
+              "type": "markdown",
+              "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}<small>Written {{ (b.created_at or 'not yet')[11:16] }}{% if b.error %} \u00b7 {{ b.error }}{% endif %} \u00b7 numbers by software, wording by Claude</small>"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Log",
+      "path": "coach",
+      "icon": "mdi:silverware-fork-knife",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Log",
+              "icon": "mdi:silverware-fork-knife"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set s = states('input_text.coach_status_food') %}{% if s not in ['', 'unknown'] %}**{{ s }}**{% endif %}",
+              "visibility": [
                 {
-                  "type": "markdown",
-                  "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% if tp.headline %}### {{ tp.headline }}\n{% endif %}{% set w = f.weather %}{% if w %}**Weather today:** {{ w.min_f }}–{{ w.max_f }}°F, wind up to {{ w.wind_max_mph }} mph{% if w.rain_mm and w.rain_mm > 0 %}, rain ~{{ w.rain_mm }} mm{% else %}, dry{% endif %}{% else %}Forecast not available yet.{% endif %}\n\n{% if b.date and b.date != now().strftime('%Y-%m-%d') %}*This briefing is for {{ b.date }}. Tap Refresh for today.*{% endif %}{% for t in tp.tensions or [] %}\n> ⚠️ {{ t }}{% endfor %}"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set s = states('input_text.coach_status') %}{% if s not in ['', 'unknown'] %}**{{ s }}**{% endif %}",
-                  "visibility": [
-                    {
-                      "condition": "state",
-                      "entity": "input_text.coach_status",
-                      "state_not": ""
-                    }
-                  ]
+                  "condition": "state",
+                  "entity": "input_text.coach_status_food",
+                  "state_not": ""
                 }
               ]
             },
             {
-              "type": "grid",
-              "cards": [
+              "type": "entities",
+              "show_header_toggle": false,
+              "entities": [
                 {
-                  "type": "heading",
-                  "heading": "Training",
-                  "icon": "mdi:bike"
+                  "entity": "sensor.coach_today",
+                  "name": "Weight today"
                 },
                 {
-                  "type": "markdown",
-                  "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% for s in f.sessions or [] %}**{{ s.title }}**{% if s.status == 'COMPLETED' %} ✅{% endif %}  \n{{ s.focus }}{% if s.target_tss %} · TSS {{ s.target_tss }}{% endif %}  \n<small>{{ s.details }}</small>\n\n{% else %}Rest day: nothing planned.\n\n{% endfor %}{% for n in tp.training or [] %}- {{ n }}\n{% endfor %}{% if f.tomorrow %}\n**Tomorrow:** {% for s in f.tomorrow %}{{ s.title }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}"
-                }
-              ]
-            },
-            {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "What to wear",
-                  "icon": "mdi:tshirt-crew"
+                  "entity": "input_number.coach_weight_lb"
                 },
-                {
-                  "type": "markdown",
-                  "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% set adv = tp.wear or [] %}{% for s in f.sessions or [] %}{% if s.status != 'COMPLETED' %}**{{ s.title }}** <small>(~{{ s.start_assumed }}{% if s.wear.temp_f is not none %}, {{ s.wear.temp_f }}°F, wind {{ s.wear.wind_mph }} mph{% endif %})</small>  \n{% set a = adv | selectattr('session','eq',s.title) | map(attribute='advice') | list %}{% if a %}{{ a[0] }}{% elif s.wear.outdoor == false %}Indoor: no weather layers.{% elif s.wear.kit %}{% for k,v in s.wear.kit.items() %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}{{ s.wear.error or 'No forecast for this time.' }}{% endif %}\n\n{% endif %}{% else %}No sessions today.{% endfor %}"
-                },
-                {
-                  "type": "heading",
-                  "heading": "Fuel",
-                  "icon": "mdi:food-apple"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}{% set a = states.sensor.coach_today.attributes %}{% set t = a.meal_totals or {} %}{% set g = a.targets or {} %}**{{ t.kcal | default(0) | round | int }}{% if g.kcal %} / {{ g.kcal | int }}{% endif %} kcal · {{ t.protein_g | default(0) | round | int }}{% if g.protein_g %} / {{ g.protein_g | int }}{% endif %} g protein so far**\n\n{% for n in tp.fueling or [] %}- {{ n }}\n{% else %}Tips appear after the morning briefing.{% endfor %}"
-                }
-              ]
-            },
-            {
-              "type": "grid",
-              "column_span": 2,
-              "cards": [
                 {
                   "type": "button",
-                  "name": "Refresh briefing",
-                  "icon": "mdi:refresh",
-                  "show_name": true,
-                  "show_icon": true,
+                  "name": "Log weight",
+                  "action_name": "LOG",
                   "tap_action": {
                     "action": "perform-action",
-                    "perform_action": "script.coach_refresh_briefing"
-                  },
-                  "grid_options": {
-                    "columns": "full",
-                    "rows": 1
+                    "perform_action": "script.coach_log_weight"
                   }
                 },
                 {
-                  "type": "markdown",
-                  "content": "{% set b = states.sensor.coach_briefing.attributes %}{% set f = b.facts or {} %}{% set tp = b.tips or {} %}<small>Written {{ (b.created_at or 'not yet')[11:16] }}{% if b.error %} · {{ b.error }}{% endif %} · numbers by software, wording by Claude</small>"
+                  "entity": "input_text.coach_food"
+                },
+                {
+                  "type": "button",
+                  "name": "Log food",
+                  "action_name": "LOG",
+                  "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "script.coach_log_food"
+                  }
                 }
               ]
             }
           ]
         },
         {
-          "title": "Log",
-          "path": "coach",
-          "icon": "mdi:silverware-fork-knife",
-          "type": "sections",
-          "max_columns": 2,
-          "sections": [
+          "type": "grid",
+          "cards": [
             {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "Log",
-                  "icon": "mdi:silverware-fork-knife"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set s = states('input_text.coach_status_food') %}{% if s not in ['', 'unknown'] %}**{{ s }}**{% endif %}",
-                  "visibility": [
-                    {
-                      "condition": "state",
-                      "entity": "input_text.coach_status_food",
-                      "state_not": ""
-                    }
-                  ]
-                },
-                {
-                  "type": "entities",
-                  "show_header_toggle": false,
-                  "entities": [
-                    {
-                      "entity": "sensor.coach_today",
-                      "name": "Weight today"
-                    },
-                    {
-                      "entity": "input_number.coach_weight_lb"
-                    },
-                    {
-                      "type": "button",
-                      "name": "Log weight",
-                      "action_name": "LOG",
-                      "tap_action": {
-                        "action": "perform-action",
-                        "perform_action": "script.coach_log_weight"
-                      }
-                    },
-                    {
-                      "entity": "input_text.coach_food"
-                    },
-                    {
-                      "type": "button",
-                      "name": "Log food",
-                      "action_name": "LOG",
-                      "tap_action": {
-                        "action": "perform-action",
-                        "perform_action": "script.coach_log_food"
-                      }
-                    }
-                  ]
-                }
-              ]
+              "type": "heading",
+              "heading": "Weight trend",
+              "icon": "mdi:chart-line"
             },
             {
-              "type": "grid",
-              "cards": [
+              "type": "statistics-graph",
+              "chart_type": "line",
+              "period": "day",
+              "days_to_show": 90,
+              "stat_types": [
+                "mean"
+              ],
+              "entities": [
                 {
-                  "type": "heading",
-                  "heading": "Weight trend",
-                  "icon": "mdi:chart-line"
+                  "entity": "sensor.coach_weight",
+                  "name": "Weight"
                 },
                 {
-                  "type": "statistics-graph",
-                  "chart_type": "line",
-                  "period": "day",
-                  "days_to_show": 90,
-                  "stat_types": [
-                    "mean"
-                  ],
-                  "entities": [
-                    {
-                      "entity": "sensor.coach_weight",
-                      "name": "Weight"
-                    },
-                    {
-                      "entity": "sensor.coach_weight_7_day_average",
-                      "name": "7-day average"
-                    }
-                  ],
-                  "grid_options": {
-                    "columns": "full",
-                    "rows": 5
-                  }
+                  "entity": "sensor.coach_weight_7_day_average",
+                  "name": "7-day average"
                 }
-              ]
-            },
-            {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "Today's food",
-                  "icon": "mdi:food-apple"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set a = states.sensor.coach_today.attributes %}{% set t = a.meal_totals or {} %}{% set g = a.targets or {} %}**{{ t.kcal | default(0) | round | int }}{% if g.kcal %} / {{ g.kcal | int }}{% endif %} kcal · {{ t.protein_g | default(0) | round | int }}{% if g.protein_g %} / {{ g.protein_g | int }}{% endif %} g protein**{% if a.kcal_left is not none %}  \n{{ a.kcal_left }} kcal and {{ a.protein_left }} g protein left today{% endif %}\n\n{% for m in (a.meals or []) %}- {% if m.time %}{{ m.time }} {% endif %}{{ m.description }}  \n  ~{{ (m.kcal or 0) | round | int }} kcal, {{ (m.protein_g or 0) | round | int }} g protein · {{ 'from label' if m.basis == 'label' else 'estimate' }}{% if m.confidence and m.confidence | length < 12 %}, {{ m.confidence }} confidence{% endif %}\n{% else %}Nothing logged yet today.{% endfor %}"
-                }
-              ]
+              ],
+              "grid_options": {
+                "columns": "full",
+                "rows": 5
+              }
             }
           ]
         },
         {
-          "title": "Clothing",
-          "path": "clothing",
-          "icon": "mdi:tshirt-crew",
-          "type": "sections",
-          "max_columns": 2,
-          "sections": [
+          "type": "grid",
+          "cards": [
             {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "What I wore",
-                  "icon": "mdi:tshirt-crew"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set s = states('input_text.coach_status_clothing') %}{% if s not in ['', 'unknown'] %}**{{ s }}**{% endif %}",
-                  "visibility": [
-                    {
-                      "condition": "state",
-                      "entity": "input_text.coach_status_clothing",
-                      "state_not": ""
-                    }
-                  ]
-                },
-                {
-                  "type": "entities",
-                  "show_header_toggle": false,
-                  "entities": [
-                    {
-                      "entity": "input_text.coach_wear_session",
-                      "name": "1. Session & time (morning commute 7:30)"
-                    },
-                    {
-                      "entity": "input_text.coach_wear_items",
-                      "name": "2. Every item, top to toe (rain shell, thin gloves…)"
-                    },
-                    {
-                      "entity": "input_text.coach_wore_weather",
-                      "name": "3. Weather (40F, windy, dry)"
-                    },
-                    {
-                      "entity": "input_select.coach_felt",
-                      "name": "4. Overall feel"
-                    },
-                    {
-                      "entity": "input_text.coach_wore_off",
-                      "name": "5. What was off, and when (hands cold the whole ride)"
-                    },
-                    {
-                      "type": "button",
-                      "name": "Save outfit",
-                      "action_name": "SAVE",
-                      "tap_action": {
-                        "action": "perform-action",
-                        "perform_action": "script.coach_wore_text"
-                      }
-                    }
-                  ]
-                },
-                {
-                  "type": "markdown",
-                  "content": "<small>Leave weather empty to use the forecast for that time. Name the specific item if you have several (*thin* vs *thick gloves*). Items come from your gear closet; anything not in it is noted on the outfit and reported here.</small>"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set o = state_attr('sensor.coach_wardrobe','recent_outfits') or [] %}{% if o %}**Recent**\n{% for r in o[:6] %}- {{ r.date }} {{ r.session or '' }}: {{ r['items'] | join(', ') }}{% if r.felt %} · {{ r.felt | replace('_',' ') }}{% endif %}{% if r.temp_c is not none %} · {{ (r.temp_c*9/5+32)|round|int }}°F{% endif %}{% if r.notes %}  \n  <small>{{ r.notes }}</small>{% endif %}\n{% endfor %}{% else %}No outfits logged yet.{% endif %}"
-                }
-              ]
+              "type": "heading",
+              "heading": "Today's food",
+              "icon": "mdi:food-apple"
             },
             {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "How it felt (last 30)",
-                  "icon": "mdi:chart-scatter-plot"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set h = (state_attr('sensor.coach_wardrobe','feel_history') or []) | selectattr('s','ne',none) | list %}{% if not h %}No outfits with a feeling logged yet.{% else %}```\n{% for lvl, lab in [(2,'too warm  '),(1,'sl. warm  '),(0,'just right'),(-1,'sl. cold  '),(-2,'too cold  ')] %}{{ lab }} {% for e in h %}{{ '●' if e.s == lvl else ('·' if lvl == 0 else ' ') }}{% endfor %}\n{% endfor %}           oldest → newest ({{ h | length }})\n```\n{% set last = h[-10:] %}{% set prev = h[-20:-10] %}{% set jr = last | selectattr('s','eq',0) | list | length %}**Just right:** {{ jr }}/{{ last | length }} of the last {{ last | length }}{% if prev | length >= 5 %} (was {{ prev | selectattr('s','eq',0) | list | length }}/{{ prev | length }} before){% endif %}  \n{% set avg = (last | map(attribute='s') | sum) / (last | length) %}**Lean:** {% if avg <= -0.5 %}dressing too cold{% elif avg >= 0.5 %}dressing too warm{% else %}about right{% endif %} <small>(average {{ '%+.1f' | format(avg) }} on −2…+2)</small>{% endif %}"
-                }
-              ]
-            },
-            {
-              "type": "grid",
-              "cards": [
-                {
-                  "type": "heading",
-                  "heading": "My wardrobe",
-                  "icon": "mdi:wardrobe"
-                },
-                {
-                  "type": "markdown",
-                  "content": "{% set it = state_attr('sensor.coach_wardrobe','items') or [] %}{% if it %}<small>From your gear closet (add or remove items in the gear app, then sync). Recommendations come from whole outfits you've worn in similar weather and how they felt, not from single items.</small>\n\n{% for slot in ['head','neck','base','mid','outer','hands','legs','feet','other'] %}{% set g = it | selectattr('slot','eq',slot) | list %}{% if g %}**{{ slot | capitalize }}**: {% for i in g %}{{ i.name }}{% if i.worn %} <small>({{ i.worn }}×)</small>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}\n\n{% endif %}{% endfor %}{% else %}Nothing yet. Add clothes in your gear closet, then tap Sync gear closet.{% endif %}"
-                },
-                {
-                  "type": "entities",
-                  "show_header_toggle": false,
-                  "entities": [
-                    {
-                      "type": "button",
-                      "name": "Sync gear closet",
-                      "action_name": "GO",
-                      "tap_action": {
-                        "action": "perform-action",
-                        "perform_action": "script.coach_sync_gear"
-                      }
-                    }
-                  ]
-                }
-              ]
+              "type": "markdown",
+              "content": "{% set a = states.sensor.coach_today.attributes %}{% set t = a.meal_totals or {} %}{% set g = a.targets or {} %}**{{ t.kcal | default(0) | round | int }}{% if g.kcal %} / {{ g.kcal | int }}{% endif %} kcal \u00b7 {{ t.protein_g | default(0) | round | int }}{% if g.protein_g %} / {{ g.protein_g | int }}{% endif %} g protein**{% if a.kcal_left is not none %}  \n{{ a.kcal_left }} kcal and {{ a.protein_left }} g protein left today{% endif %}\n\n{% for m in (a.meals or []) %}- {% if m.time %}{{ m.time }} {% endif %}{{ m.description }}  \n  ~{{ (m.kcal or 0) | round | int }} kcal, {{ (m.protein_g or 0) | round | int }} g protein \u00b7 {{ 'from label' if m.basis == 'label' else 'estimate' }}{% if m.confidence and m.confidence | length < 12 %}, {{ m.confidence }} confidence{% endif %}\n{% else %}Nothing logged yet today.{% endfor %}"
             }
           ]
         }
       ]
     }
-  }
+  ]
 }
