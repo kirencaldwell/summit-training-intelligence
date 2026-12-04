@@ -58,7 +58,10 @@ def _check(p):
     wind = None if wx.get("wind_mph") in (None, "") else store._num(wx["wind_mph"], "wind_mph", 0, 120)
     precip = wx.get("precip") or None
     if precip and precip not in store.PRECIP: raise ValueError(f"precip must be one of {list(store.PRECIP)}")
-    return {"date": d, "start": start, "session": (str(p.get("session") or "").strip()[:80] or None),
+    session = str(p.get("session") or "").strip()[:80] or None
+    missing = [n for n, v in (("what you were doing (session)", session), ("temperature", temp_f), ("wind", wind), ("precipitation", precip)) if v is None]
+    if missing: raise ValueError("fill in " + ", ".join(missing) + " before submitting")
+    return {"date": d, "start": start, "session": session,
             "regions": store.clean_regions(p.get("regions")), "weather": {"temp_f": temp_f, "wind_mph": wind, "precip": precip},
             "notes": (str(p.get("notes") or "").strip()[:300] or None)}
 

@@ -64,7 +64,7 @@ svg{width:100%;max-width:260px;display:block;margin:0 auto;touch-action:manipula
     <div class="row">
       <label>Date<input id="date" type="date"></label>
       <label>Start time<input id="start" type="time"></label>
-      <label style="flex:2 1 220px">Session<input id="session" list="sessions" placeholder="e.g. Morning commute"><datalist id="sessions"></datalist></label>
+      <label style="flex:2 1 220px">What were you doing? *<input id="session" list="sessions" placeholder="e.g. Morning commute"><datalist id="sessions"></datalist></label>
     </div>
   </div>
 
@@ -94,9 +94,9 @@ svg{width:100%;max-width:260px;display:block;margin:0 auto;touch-action:manipula
   <div class="card">
     <h2>Weather during the session</h2>
     <div class="row">
-      <label>Temperature (°F)<input id="temp" type="number" inputmode="decimal" placeholder="e.g. 44"></label>
-      <label>Wind (mph)<input id="wind" type="number" inputmode="decimal" placeholder="e.g. 8"></label>
-      <label>Precipitation<select id="precip"><option value="">not stated</option></select></label>
+      <label>Temperature (°F) *<input id="temp" type="number" inputmode="decimal" placeholder="e.g. 44"></label>
+      <label>Wind (mph) *<input id="wind" type="number" inputmode="decimal" placeholder="e.g. 8"></label>
+      <label>Precipitation *<select id="precip"><option value="">pick one</option></select></label>
     </div>
     <button class="link" id="fc">Fill in from the forecast for this time</button>
     <span id="fcmsg" class="hint"></span>
@@ -209,7 +209,13 @@ async function submit() {
     weather:{temp_f:$('temp').value === '' ? null : +$('temp').value, wind_mph:$('wind').value === '' ? null : +$('wind').value, precip:$('precip').value || null},
     regions:Object.fromEntries(Object.entries(regions).filter(([, v]) => v.items.length || v.felt))};
   const st = $('status'); st.className = 'status';
-  if (!Object.keys(body.regions).length) { st.className = 'status err'; st.textContent = 'Tap a body part and pick what you wore first.'; return; }
+  const missing = [];
+  if (!Object.keys(body.regions).length) missing.push('what you wore (tap a body part)');
+  if (!body.session || !body.session.trim()) missing.push('what you were doing');
+  if (body.weather.temp_f === null) missing.push('temperature');
+  if (body.weather.wind_mph === null) missing.push('wind (0 if calm)');
+  if (!body.weather.precip) missing.push('precipitation');
+  if (missing.length) { st.className = 'status err'; st.textContent = 'Fill in ' + missing.join(', ') + ' first.'; return; }
   $('submit').disabled = true; st.textContent = 'Sending…';
   try {
     const { submission_id } = await api('api/outfit/body', body);
@@ -228,7 +234,7 @@ async function submit() {
         ${r.weather && r.weather.from_forecast ? '<div class="muted" style="margin-top:6px">Weather taken from the forecast.</div>' : ''}
         ${s.error ? `<div class="muted" style="margin-top:6px">${esc(s.error)}</div>` : ''}</div>`;
       for (const k of Object.keys(regions)) delete regions[k];
-      $('notes').value = ''; sel = null; paint(); $('edTitle').textContent = 'Pick a body part'; $('edBody').className = 'muted'; $('edBody').textContent = 'Logged. Tap a body part to start another.';
+      $('notes').value = ''; $('session').value = ''; $('temp').value = ''; $('wind').value = ''; $('precip').value = ''; $('fcmsg').textContent = ''; sel = null; paint(); $('edTitle').textContent = 'Pick a body part'; $('edBody').className = 'muted'; $('edBody').textContent = 'Logged. Tap a body part to start another.';
       history();
       break;
     }

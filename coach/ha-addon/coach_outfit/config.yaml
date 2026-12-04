@@ -1,5 +1,5 @@
 name: Outfit Log
-version: "0.1.0"
+version: "0.1.1"
 slug: coach_outfit
 description: Log what you wore on each part of the body and how it felt; the coach on the mini PC learns from it
 arch:
