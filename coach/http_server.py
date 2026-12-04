@@ -6,7 +6,8 @@ token lives in ~/coach-data/token (created on first run, mode 600).
 """
 import json, os, re, secrets, shutil, subprocess, sys, tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import store, briefing
+from urllib.parse import parse_qs, urlsplit
+import store, briefing, outfits
 
 BIND = os.environ.get("COACH_BIND", "127.0.0.1")
 PORT = int(os.environ.get("COACH_PORT", "8790"))
@@ -63,6 +64,7 @@ def run_claude(prompt, timeout=120):
     m = re.search(r"\{.*\}", r.stdout, re.S)
     if not m: raise ValueError("could not read the reply")
     return json.loads(m.group(0))
+outfits.run_claude = run_claude
 
 def log_wore_text(text, date=None):
     text = (text or "").strip()
@@ -89,7 +91,6 @@ def log_wore_text(text, date=None):
     if missing: notes = ((notes + " | ") if notes else "") + "Not in closet: " + ", ".join(missing)
     row = store.log_outfit(worn, date, (p.get("session") or None) and str(p["session"])[:60], start, felt,
                            notes, "http-text", temp_c, wind_kph, rain_mm, [x for x in problems if x])
-    row["items"] = json.loads(row["items"])
     return {"saved": row, "not_in_closet": missing, "problem_items": [x for x in problems if x], "weather_stated": temp_c is not None}
 
 def log_food_text(text, date=None, time=None):
@@ -175,6 +176,15 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/": return self._send(200, PAGE, "text/html; charset=utf-8")
         if not self._authed(): return self._send(401, {"error": "unauthorized"})
+        u = urlsplit(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path == "/api/outfit/context": return self._send(200, outfits.context(q.get("date")))
+            if u.path == "/api/outfit/forecast": return self._send(200, outfits.forecast_at(q.get("date"), q.get("time")))
+            if u.path == "/api/outfit/history": return self._send(200, outfits.history(int(q.get("limit", 12))))
+            m = re.fullmatch(r"/api/outfit/submission/(\d+)", u.path)
+            if m: return self._send(200, store.get_submission(int(m.group(1))))
+        except (ValueError, TypeError) as e:
+            return self._send(400, {"error": str(e)})
         if self.path == "/api/today": return self._send(200, summary())
         if self.path == "/api/briefing":
             try: return self._send(200, briefing.get())
@@ -205,6 +215,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, store.sync_gear_closet())
             elif self.path == "/api/outfit":
                 out = store.log_outfit(b["items"], b.get("date"), b.get("session"), b.get("start"), b.get("felt") or None, b.get("notes"), source="http")
+            elif self.path == "/api/outfit/body":
+                return self._send(202, outfits.submit(b))
             elif self.path == "/api/briefing/refresh":
                 return self._send(200, briefing.refresh())
             elif self.path == "/api/wore":
@@ -220,4 +232,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"coach http on {BIND}:{PORT}", file=sys.stderr)
+    outfits.resume_pending()
     ThreadingHTTPServer((BIND, PORT), H).serve_forever()
