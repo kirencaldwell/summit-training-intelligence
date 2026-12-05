@@ -43,7 +43,8 @@ def facts(date=None):
                      "wind_mph": c.get("max_wind_mph"), "rain_mm": c.get("rain_mm"), "kit": wear.get("generic_kit"),
                      "notes": wear.get("notes"), "error": wear.get("error"),
                      "advice": wear.get("advice"), "your_wardrobe": wear.get("your_wardrobe"),
-                     "similar_past_outfits": wear.get("similar_past_outfits"), "lean_at_similar_conditions": wear.get("lean_at_similar_conditions")},
+                     "similar_past_outfits": wear.get("similar_past_outfits"), "lean_at_similar_conditions": wear.get("lean_at_similar_conditions"),
+                     "by_region": wear.get("by_region")},
         })
     hours = [h for h in store.get_forecast(d, "06:00", "21:59")]
     weather = None
@@ -76,7 +77,8 @@ Rules: food advice must stay within the targets (never suggest eating below targ
 max_loss_kg_per_week). Not medical advice; constraints in the facts outrank you. If training load and the calorie target pull against
 each other, say so in "tensions" with a recommendation. Clothing: recommend a specific outfit for each outdoor session from your_wardrobe. Anchor on similar_past_outfits (nearest first; whole
 outfits with how they felt): repeat one that felt just right; if similar outfits were too warm (lean > 0), drop or swap the layer named in
-problem_items/notes; if too cold, add or swap warmer. Name the past outfit you based it on in a few words. Use the generic kit only when there
+problem_items/notes; if too cold, add or swap warmer. by_region shows, per body part, what was worn there in similar weather and how that part felt:
+fix only the parts that were off (e.g. warmer gloves if hands were cold, keep the torso if it was just right). Name the past outfit you based it on in a few words. Use the generic kit only when there
 is no history. Indoor sessions need no clothing advice.
 Be concrete and brief: each string at most 200 characters.
 Reply with ONLY this JSON object:

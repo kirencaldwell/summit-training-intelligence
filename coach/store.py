@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS wardrobe(id INTEGER PRIMARY KEY, name TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS outfits(id INTEGER PRIMARY KEY, date TEXT NOT NULL, session TEXT, start TEXT, items TEXT NOT NULL,
   felt TEXT, notes TEXT, temp_c REAL, wind_kph REAL, rain_mm REAL, source TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, action TEXT, tbl TEXT, row_id INTEGER, before TEXT);
+CREATE TABLE IF NOT EXISTS outfit_submissions(id INTEGER PRIMARY KEY, created_at TEXT, payload TEXT NOT NULL, status TEXT NOT NULL,
+  result TEXT, error TEXT, outfit_id INTEGER, updated_at TEXT);
 """
 TABLES = {"weight", "meals", "measurements", "notes", "targets", "wardrobe", "outfits"}
 BASIS = {"estimate", "label", "unknown"}
@@ -39,8 +41,9 @@ def conn():
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
-    if "problem_items" not in {r["name"] for r in c.execute("PRAGMA table_info(outfits)")}:
-        c.execute("ALTER TABLE outfits ADD COLUMN problem_items TEXT")
+    have = {r["name"] for r in c.execute("PRAGMA table_info(outfits)")}
+    for col in ("problem_items", "regions", "lesson", "precip"):
+        if col not in have: c.execute(f"ALTER TABLE outfits ADD COLUMN {col} TEXT")
     have = {r["name"] for r in c.execute("PRAGMA table_info(wardrobe)")}
     for col, ddl in (("gear_id", "TEXT"), ("active", "INTEGER DEFAULT 1"), ("in_closet", "INTEGER DEFAULT 1")):
         if col not in have: c.execute(f"ALTER TABLE wardrobe ADD COLUMN {col} {ddl}")
@@ -332,8 +335,10 @@ def clothing_advice(date=None, start="08:00", duration_min=60, sport="cycling", 
             "closet_gaps": [f"{slot}: {generic}" for slot, generic in kit.items() if slot not in wardrobe and not generic.startswith("none")],
             "similar_past_outfits": [{"date": o["date"], "session": o["session"], "items": o["items"], "felt": o["felt"],
                 "problem_items": o["problem_items"], "temp_f": round(o["temp_c"] * 9 / 5 + 32),
-                "wind_mph": None if o["wind_kph"] is None else round(o["wind_kph"] / 1.609), "notes": o["notes"], "distance": o["distance"]} for o in sim],
-            "lean_at_similar_conditions": lean}
+                "wind_mph": None if o["wind_kph"] is None else round(o["wind_kph"] / 1.609), "notes": o["notes"], "lesson": o.get("lesson"),
+                "distance": o["distance"]} for o in sim],
+            "lean_at_similar_conditions": lean,
+            "by_region": region_history(temp, wind, wet)}
 
 
 def _c(f): return None if f is None or f == "" else (float(f) - 32) * 5 / 9
@@ -348,13 +353,42 @@ FELT = {"too_cold", "slightly_cold", "just_right", "slightly_warm", "too_warm"}
 
 OK_FELT = {"just_right", "slightly_cold", "slightly_warm"}
 
+# Body regions of the outfit logger (HA add-on): each region holds the items worn there and how that part felt.
+REGIONS = ["head", "neck", "torso", "arms", "hands", "legs", "feet"]
+REGION_SLOTS = {"head": ["head", "neck"], "neck": ["neck", "head"], "torso": ["base", "mid", "outer"], "arms": ["base", "mid", "outer"],
+                "hands": ["hands"], "legs": ["legs"], "feet": ["feet"]}
+PRECIP = {"none": 0.0, "drizzle": 0.5, "rain": 3.0, "heavy rain": 8.0, "snow": 2.0}
+
+def clean_regions(regions):
+    """{region: {items: [wardrobe names], felt}} -> the same, checked: known regions, closet names (exact), felt in FELT or None."""
+    if not isinstance(regions, dict): raise ValueError("regions must be an object")
+    names = {w["name"].lower(): w["name"] for w in list_wardrobe()}
+    out, unknown = {}, []
+    for reg, v in regions.items():
+        if reg not in REGIONS: raise ValueError(f"unknown region {reg}; use {REGIONS}")
+        if not isinstance(v, dict): continue
+        items = []
+        for n in (v.get("items") or [])[:8]:
+            hit = names.get(str(n).strip().lower())
+            if hit: items.append(hit)
+            else: unknown.append(str(n)[:60])
+        felt = v.get("felt") if v.get("felt") in FELT else None
+        if items or felt: out[reg] = {"items": list(dict.fromkeys(items)), "felt": felt}
+    if unknown: raise ValueError("not in the gear closet (sync it first): " + ", ".join(unknown))
+    if not out: raise ValueError("pick at least one item or feeling")
+    return out
+
 def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None, source="chat",
-               temp_c=None, wind_kph=None, rain_mm=None, problem_items=None):
+               temp_c=None, wind_kph=None, rain_mm=None, problem_items=None, regions=None, lesson=None, precip=None):
     """Record what was worn. Weather: stated values win, else the stored forecast for that hour.
-    Items found in the wardrobe learn their range: the air temperatures where the outfit felt fine."""
+    regions (optional): {region: {items, felt}} from the body logger; items then defaults to every item in it."""
+    if regions is not None:
+        regions = clean_regions(regions)
+        if not items: items = list(dict.fromkeys(i for r in regions.values() for i in r["items"]))
     if isinstance(items, str): items = [i.strip() for i in items.split(",") if i.strip()]
     if not items or not isinstance(items, list): raise ValueError("items required")
     if felt and felt not in FELT: raise ValueError(f"felt must be one of {sorted(FELT)}")
+    if precip is not None and precip not in PRECIP: raise ValueError(f"precip must be one of {list(PRECIP)}")
     d = _date(date); wx = dict(temp_c=None, wind_kph=None, rain_mm=None)
     if start:
         with conn() as c:
@@ -363,9 +397,17 @@ def log_outfit(items, date=None, session=None, start=None, felt=None, notes=None
     if temp_c is not None: wx["temp_c"] = _num(temp_c, "temp_c", -50, 50)
     if wind_kph is not None: wx["wind_kph"] = _num(wind_kph, "wind_kph", 0, 200)
     if rain_mm is not None: wx["rain_mm"] = _num(rain_mm, "rain_mm", 0, 300)
+    elif precip is not None: wx["rain_mm"] = PRECIP[precip]
     row = _insert("outfits", dict(date=d, session=session, start=start, items=json.dumps([str(i)[:80] for i in items]), felt=felt,
-                                  notes=notes, source=source, problem_items=json.dumps([str(i) for i in (problem_items or [])]), **wx))
-    return row
+                                  notes=notes, source=source, problem_items=json.dumps([str(i) for i in (problem_items or [])]),
+                                  regions=json.dumps(regions) if regions else None, lesson=(str(lesson)[:300] if lesson else None),
+                                  precip=precip, **wx))
+    return _parse_outfit(row)
+
+def _parse_outfit(r):
+    for k, default in (("items", "[]"), ("problem_items", "[]"), ("regions", "null")):
+        if isinstance(r.get(k), str) or r.get(k) is None: r[k] = json.loads(r.get(k) or default)
+    return r
 
 def similar_outfits(temp_c, wind_kph=None, rain=None, limit=5, max_distance=3.0):
     """Past outfits (with a feeling) from the most similar conditions, nearest first.
@@ -378,10 +420,29 @@ def similar_outfits(temp_c, wind_kph=None, rain=None, limit=5, max_distance=3.0)
         if wind_kph is not None and r["wind_kph"] is not None: dist += abs(r["wind_kph"] - wind_kph) / 12
         if rain is not None and r["rain_mm"] is not None: dist += 1 if (r["rain_mm"] >= 0.5) != bool(rain) else 0
         if dist <= max_distance:
-            r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
-            r["distance"] = round(dist, 2); out.append(r)
+            _parse_outfit(r); r["distance"] = round(dist, 2); out.append(r)
     out.sort(key=lambda r: (r["distance"], r["date"]))
     return out[:limit]
+
+def region_history(temp_c, wind_kph=None, rain=None, per_region=3):
+    """For each body region, the nearest past outfits that logged that region: what was worn there and how it felt.
+    A region is judged with what it was worn under (the whole region's items), so pairings stay together."""
+    sim = similar_outfits(temp_c, wind_kph, rain, limit=50)
+    with conn() as c:   # outfits logged by region but with no overall feeling still say how each part felt
+        extra = _rows(c, "SELECT * FROM outfits WHERE temp_c IS NOT NULL AND felt IS NULL AND regions IS NOT NULL")
+    for r in extra:
+        dist = abs(r["temp_c"] - temp_c) / 3 + (abs(r["wind_kph"] - wind_kph) / 12 if wind_kph is not None and r["wind_kph"] is not None else 0)
+        if dist <= 3.0: _parse_outfit(r); r["distance"] = round(dist, 2); sim.append(r)
+    sim.sort(key=lambda r: (r["distance"], r["date"]))
+    out = {}
+    for reg in REGIONS:
+        rows = [o for o in sim if o.get("regions") and reg in o["regions"] and o["regions"][reg].get("felt")][:per_region]
+        if rows:
+            scores = [FEEL_SCORE[o["regions"][reg]["felt"]] for o in rows]
+            out[reg] = {"lean": round(sum(scores) / len(scores), 1),
+                        "past": [{"date": o["date"], "session": o["session"], "items": o["regions"][reg]["items"], "felt": o["regions"][reg]["felt"],
+                                  "temp_f": round(o["temp_c"] * 9 / 5 + 32), "distance": o["distance"]} for o in rows]}
+    return out
 
 def times_worn():
     counts = {}
@@ -393,8 +454,7 @@ def times_worn():
 def list_outfits(limit=20):
     with conn() as c:
         rows = _rows(c, "SELECT * FROM outfits ORDER BY date DESC, id DESC LIMIT ?", (int(limit),))
-    for r in rows: r["items"] = json.loads(r["items"]); r["problem_items"] = json.loads(r.get("problem_items") or "[]")
-    return rows
+    return [_parse_outfit(r) for r in rows]
 
 
 def rename_wardrobe_item(id, new_name):
@@ -417,6 +477,26 @@ def rename_wardrobe_item(id, new_name):
                 c.execute("UPDATE outfits SET items=?, problem_items=? WHERE id=?", (json.dumps(sub(items)), json.dumps(sub(probs)), o["id"])); n += 1
     return {"renamed": old, "to": new_name, "outfits_updated": n}
 
+
+# ---------------------------------------------------------------- outfit submissions (body logger -> Claude -> outfits)
+def add_submission(payload):
+    with conn() as c:
+        cur = c.execute("INSERT INTO outfit_submissions(created_at,payload,status,updated_at) VALUES(?,?,?,?)",
+                        (now(), json.dumps(payload), "processing", now()))
+        return cur.lastrowid
+
+def finish_submission(id, status, result=None, error=None, outfit_id=None):
+    with conn() as c:
+        c.execute("UPDATE outfit_submissions SET status=?, result=?, error=?, outfit_id=?, updated_at=? WHERE id=?",
+                  (status, json.dumps(result) if result is not None else None, error, outfit_id, now(), id))
+
+def get_submission(id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM outfit_submissions WHERE id=?", (int(id),)).fetchone()
+    if not r: raise ValueError("no such submission")
+    r = dict(r)
+    r["payload"] = json.loads(r["payload"]); r["result"] = json.loads(r["result"]) if r["result"] else None
+    return r
 
 FEEL_SCORE = {"too_cold": -2, "slightly_cold": -1, "just_right": 0, "slightly_warm": 1, "too_warm": 2}
 

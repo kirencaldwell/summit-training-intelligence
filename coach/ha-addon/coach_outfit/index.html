@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outfit Log</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1c1e21;--muted:#6b7280;--line:#e2e5ea;--accent:#03a9f4;--body:#e8eaee;--bodyline:#9aa3af;
+  --tc:#2563eb;--sc:#60a5fa;--jr:#16a34a;--sw:#f59e0b;--tw:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#111315;--card:#1c1f23;--ink:#e6e8eb;--muted:#9aa1ab;--line:#2c3036;--body:#2a2e34;--bodyline:#5b636e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:0 0 2px}
+.sub{color:var(--muted);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media (min-width:760px){.grid{grid-template-columns:300px 1fr}}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>label{flex:1 1 130px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:8px}
+input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+textarea{resize:vertical;min-height:56px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;width:100%;padding:12px}
+button:disabled{opacity:.55;cursor:default}
+button.link{border:0;background:none;color:var(--accent);padding:4px 0}
+svg{width:100%;max-width:260px;display:block;margin:0 auto;touch-action:manipulation}
+.part{fill:var(--body);stroke:var(--bodyline);stroke-width:1.5;cursor:pointer;transition:fill .15s}
+.part:hover{filter:brightness(.95)}
+.part.sel{stroke:var(--accent);stroke-width:3}
+.badge{font:600 11px system-ui;fill:#fff;pointer-events:none;text-anchor:middle;dominant-baseline:central}
+.badgebg{pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:center;font-size:12px;color:var(--muted);margin-top:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.feel{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px}
+.feel button{padding:8px 2px;font-size:12px;line-height:1.2}
+.feel button.on{color:#fff;border-color:transparent}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border-radius:999px;padding:6px 11px;font-size:13px}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip small{opacity:.75}
+.hint{color:var(--muted);font-size:13px;margin:8px 0 0}
+.summary{font-size:13px;color:var(--muted);margin:10px 0 0}
+.summary b{color:var(--ink)}
+.status{margin-top:10px;font-size:14px}
+.status.err{color:var(--tw)}
+.result{border-left:3px solid var(--accent);padding:8px 10px;margin-top:10px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:0 8px 8px 0}
+.hist{border-top:1px solid var(--line);padding:9px 0}
+.hist:first-child{border-top:0}
+.pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:12px;color:#fff;margin-left:6px}
+.trend{display:flex;align-items:center;gap:3px;height:60px;margin:4px 0 10px}
+.trend span{flex:1;max-width:14px;border-radius:3px}
+.muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Outfit Log</h1>
+  <p class="sub">Tap a body part, pick what you wore there from your gear closet, and say how it felt.</p>
+
+  <div class="card">
+    <div class="row">
+      <label>Date<input id="date" type="date"></label>
+      <label>Start time<input id="start" type="time"></label>
+      <label style="flex:2 1 220px">What were you doing? *<input id="session" list="sessions" placeholder="e.g. Morning commute"><datalist id="sessions"></datalist></label>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <svg id="body" viewBox="0 0 200 400" aria-label="Body map">
+        <g data-r="head"><ellipse class="part" cx="100" cy="36" rx="21" ry="25"/></g>
+        <g data-r="neck"><rect class="part" x="89" y="60" width="22" height="16" rx="5"/></g>
+        <g data-r="arms">
+          <path class="part" d="M62 82 Q48 86 45 104 L36 190 Q36 198 44 198 L52 198 Q57 196 58 188 L66 120 Z"/>
+          <path class="part" d="M138 82 Q152 86 155 104 L164 190 Q164 198 156 198 L148 198 Q143 196 142 188 L134 120 Z"/>
+        </g>
+        <g data-r="torso"><path class="part" d="M66 78 Q100 70 134 78 L138 84 L134 120 L130 200 Q100 208 70 200 L66 120 L62 84 Z"/></g>
+        <g data-r="hands"><ellipse class="part" cx="46" cy="214" rx="11" ry="14"/><ellipse class="part" cx="154" cy="214" rx="11" ry="14"/></g>
+        <g data-r="legs"><path class="part" d="M70 204 Q100 212 130 204 L128 280 L124 352 L106 352 L101 236 L99 236 L94 352 L76 352 L72 280 Z"/></g>
+        <g data-r="feet"><path class="part" d="M75 356 L95 356 L97 372 Q97 380 89 380 L66 380 Q60 380 62 374 Z"/><path class="part" d="M105 356 L125 356 L138 374 Q140 380 134 380 L111 380 Q103 380 103 372 Z"/></g>
+      </svg>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="card" id="editor">
+      <h2 id="edTitle">Pick a body part</h2>
+      <div id="edBody" class="muted">Tap the head, neck, torso, arms, hands, legs or feet on the figure.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Weather during the session</h2>
+    <div class="row">
+      <label>Temperature (°F) *<input id="temp" type="number" inputmode="decimal" placeholder="e.g. 44"></label>
+      <label>Wind (mph) *<input id="wind" type="number" inputmode="decimal" placeholder="e.g. 8"></label>
+      <label>Precipitation *<select id="precip"><option value="">pick one</option></select></label>
+    </div>
+    <button class="link" id="fc">Fill in from the forecast for this time</button>
+    <span id="fcmsg" class="hint"></span>
+    <label style="margin-top:10px">Notes (optional)<textarea id="notes" placeholder="e.g. sweaty on the climb, fingers numb for the first 10 minutes"></textarea></label>
+    <p class="summary" id="summary"></p>
+    <button class="primary" id="submit">Send to the coach</button>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Recent logs</h2>
+    <div class="muted" style="font-size:12px">How you felt overall, last 30 logs (blue = cold, green = just right, red = warm)</div>
+    <div class="trend" id="trend"></div>
+    <div id="history" class="muted">Loading…</div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const FELT = {too_cold:['Too cold','--tc'], slightly_cold:['A bit cold','--sc'], just_right:['Just right','--jr'], slightly_warm:['A bit warm','--sw'], too_warm:['Too warm','--tw']};
+const NAMES = {head:'Head', neck:'Neck / face', torso:'Torso', arms:'Arms', hands:'Hands', legs:'Legs', feet:'Feet'};
+const color = (f) => f ? `var(${FELT[f][1]})` : null;
+let ctx = null, sel = null, showAll = false;
+const regions = {};   // region -> {items: [], felt}
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({error:`HTTP ${r.status}`}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const reg = (r) => (regions[r] ??= {items:[], felt:null});
+
+function paint() {
+  document.querySelectorAll('#body g[data-r]').forEach((g) => {
+    const r = g.dataset.r, v = regions[r];
+    g.querySelectorAll('.part').forEach((p) => { p.style.fill = v && v.felt ? color(v.felt) : ''; p.classList.toggle('sel', r === sel); });
+    g.querySelectorAll('.badgebg,.badge').forEach((e) => e.remove());
+    const n = v ? v.items.length : 0;
+    if (n) {
+      const b = g.querySelector('.part').getBBox(), x = b.x + b.width / 2, y = b.y + Math.min(b.height / 2, 30);
+      const ns = 'http://www.w3.org/2000/svg';
+      const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', 9); c.setAttribute('class', 'badgebg'); c.setAttribute('fill', '#374151');
+      const t = document.createElementNS(ns, 'text'); t.setAttribute('x', x); t.setAttribute('y', y); t.setAttribute('class', 'badge'); t.textContent = n;
+      g.append(c, t);
+    }
+  });
+  const parts = Object.entries(regions).filter(([, v]) => v.items.length || v.felt);
+  $('summary').innerHTML = parts.length ? parts.map(([r, v]) => `<b>${NAMES[r]}</b>: ${v.items.map(esc).join(', ') || 'nothing picked'}${v.felt ? ' · ' + FELT[v.felt][0].toLowerCase() : ''}`).join('<br>') : 'Nothing logged yet.';
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function edit(r) {
+  sel = r; paint();
+  const v = reg(r);
+  $('edTitle').textContent = NAMES[r];
+  const box = $('edBody'); box.className = ''; box.innerHTML = '';
+  const fl = document.createElement('div'); fl.className = 'feel';
+  for (const [k, [label, cvar]] of Object.entries(FELT)) {
+    const b = document.createElement('button'); b.textContent = label;
+    if (v.felt === k) { b.classList.add('on'); b.style.background = `var(${cvar})`; }
+    b.onclick = () => { v.felt = v.felt === k ? null : k; edit(r); };
+    fl.append(b);
+  }
+  box.append(fl);
+  const slots = ctx.region_slots[r];
+  const items = ctx.wardrobe.filter((w) => showAll || slots.includes(w.slot));
+  const chips = document.createElement('div'); chips.className = 'chips';
+  const order = [...items].sort((a, b) => (v.items.includes(b.name) - v.items.includes(a.name)) || slots.indexOf(a.slot) - slots.indexOf(b.slot) || a.name.localeCompare(b.name));
+  for (const w of order) {
+    const b = document.createElement('button'); b.className = 'chip' + (v.items.includes(w.name) ? ' on' : '');
+    b.innerHTML = `${esc(w.name)} <small>${esc(w.slot)}</small>`; b.title = w.notes || '';
+    b.onclick = () => { const i = v.items.indexOf(w.name); i >= 0 ? v.items.splice(i, 1) : v.items.push(w.name); edit(r); };
+    chips.append(b);
+  }
+  if (!order.length) chips.innerHTML = '<span class="muted">Nothing in your gear closet for this part. Tap “Show all closet items”, or add it in the gear app and sync.</span>';
+  box.append(chips);
+  const tools = document.createElement('p'); tools.className = 'hint';
+  const all = document.createElement('button'); all.className = 'link'; all.textContent = showAll ? 'Show only items for this part' : 'Show all closet items';
+  all.onclick = () => { showAll = !showAll; edit(r); };
+  tools.append(all);
+  if (r === 'arms' && regions.torso && regions.torso.items.length) {
+    const cp = document.createElement('button'); cp.className = 'link'; cp.style.marginLeft = '14px'; cp.textContent = 'Same items as torso';
+    cp.onclick = () => { v.items = [...new Set([...v.items, ...regions.torso.items])]; edit(r); };
+    tools.append(cp);
+  }
+  if (v.items.length || v.felt) {
+    const clr = document.createElement('button'); clr.className = 'link'; clr.style.marginLeft = '14px'; clr.textContent = 'Clear this part';
+    clr.onclick = () => { delete regions[r]; edit(r); };
+    tools.append(clr);
+  }
+  box.append(tools);
+  const p = document.createElement('p'); p.className = 'hint';
+  p.textContent = r === 'torso' ? 'Pick every layer (base, mid, outer). Torso feel counts most for the overall feeling.' : r === 'arms' ? 'Sleeves count here: a short-sleeve jersey with cold arms is useful to know.' : 'Leave the feel empty if you did not notice.';
+  box.append(p);
+}
+
+async function forecast() {
+  if (!$('start').value) { $('fcmsg').textContent = 'Set a start time first.'; return; }
+  $('fcmsg').textContent = 'Looking…';
+  try {
+    const f = await api(`api/outfit/forecast?date=${$('date').value}&time=${$('start').value}`);
+    if (!f.found) { $('fcmsg').textContent = 'No forecast stored for that hour (only the last 2 days and the coming days are kept).'; return; }
+    $('temp').value = f.temp_f; $('wind').value = f.wind_mph; $('precip').value = f.precip;
+    $('fcmsg').textContent = `From the forecast for ${f.hour.slice(11)}. Change anything that was different.`;
+  } catch (e) { $('fcmsg').textContent = e.message; }
+}
+
+async function submit() {
+  const body = {date:$('date').value, start:$('start').value || null, session:$('session').value || null, notes:$('notes').value || null,
+    weather:{temp_f:$('temp').value === '' ? null : +$('temp').value, wind_mph:$('wind').value === '' ? null : +$('wind').value, precip:$('precip').value || null},
+    regions:Object.fromEntries(Object.entries(regions).filter(([, v]) => v.items.length || v.felt))};
+  const st = $('status'); st.className = 'status';
+  const missing = [];
+  if (!Object.keys(body.regions).length) missing.push('what you wore (tap a body part)');
+  if (!body.session || !body.session.trim()) missing.push('what you were doing');
+  if (body.weather.temp_f === null) missing.push('temperature');
+  if (body.weather.wind_mph === null) missing.push('wind (0 if calm)');
+  if (!body.weather.precip) missing.push('precipitation');
+  if (missing.length) { st.className = 'status err'; st.textContent = 'Fill in ' + missing.join(', ') + ' first.'; return; }
+  $('submit').disabled = true; st.textContent = 'Sending…';
+  try {
+    const { submission_id } = await api('api/outfit/body', body);
+    st.textContent = 'Claude Code on the mini PC is reading it (usually 20-60 seconds)…';
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2500));
+      const s = await api(`api/outfit/submission/${submission_id}`);
+      if (s.status === 'processing') { if (Date.now() - t0 > 240000) throw new Error('Still processing after 4 minutes; it will appear in Recent logs when done.'); continue; }
+      if (s.status === 'error') throw new Error(s.error || 'processing failed');
+      const r = s.result;
+      st.innerHTML = `<div class="result"><b>Saved.</b>${r.overall_felt ? ` Overall: <span class="pill" style="background:${color(r.overall_felt)}">${FELT[r.overall_felt][0]}</span>` : ''}
+        ${r.summary ? `<div style="margin-top:6px">${esc(r.summary)}</div>` : ''}
+        ${r.lesson ? `<div style="margin-top:6px"><b>Next time:</b> ${esc(r.lesson)}</div>` : ''}
+        ${r.problem_items && r.problem_items.length ? `<div class="muted" style="margin-top:6px">Behind the discomfort: ${r.problem_items.map(esc).join(', ')}</div>` : ''}
+        ${r.weather && r.weather.from_forecast ? '<div class="muted" style="margin-top:6px">Weather taken from the forecast.</div>' : ''}
+        ${s.error ? `<div class="muted" style="margin-top:6px">${esc(s.error)}</div>` : ''}</div>`;
+      for (const k of Object.keys(regions)) delete regions[k];
+      $('notes').value = ''; $('session').value = ''; $('temp').value = ''; $('wind').value = ''; $('precip').value = ''; $('fcmsg').textContent = ''; sel = null; paint(); $('edTitle').textContent = 'Pick a body part'; $('edBody').className = 'muted'; $('edBody').textContent = 'Logged. Tap a body part to start another.';
+      history();
+      break;
+    }
+  } catch (e) { st.className = 'status err'; st.textContent = e.message; }
+  $('submit').disabled = false;
+}
+
+async function history() {
+  try {
+    const h = await api('api/outfit/history?limit=10');
+    $('trend').innerHTML = h.feel_history.map((p) => {
+      const f = Object.keys(FELT)[p.s + 2], hgt = 18 + Math.abs(p.s) * 20;
+      return `<span title="${p.d}: ${FELT[f][0]}" style="height:${hgt}px;background:${color(f)}"></span>`;
+    }).join('') || '<span class="muted">No feelings logged yet.</span>';
+    $('history').className = '';
+    $('history').innerHTML = h.outfits.map((o) => {
+      const parts = o.regions ? Object.entries(o.regions).map(([r, v]) => `${NAMES[r]}${v.felt ? ` <span class="dot" style="background:${color(v.felt)}"></span>` : ''}: ${v.items.map(esc).join(', ') || '—'}`).join(' · ') : o.items.map(esc).join(', ');
+      return `<div class="hist"><b>${esc(o.date)}${o.start ? ' ' + esc(o.start) : ''}</b> ${esc(o.session || '')}${o.temp_f != null ? ` · ${o.temp_f}°F` : ''}${o.wind_mph != null ? `, ${o.wind_mph} mph` : ''}${o.precip && o.precip !== 'none' ? `, ${esc(o.precip)}` : ''}
+        ${o.felt ? `<span class="pill" style="background:${color(o.felt)}">${FELT[o.felt][0]}</span>` : ''}
+        <div class="muted" style="font-size:13px;margin-top:3px">${parts}</div>${o.lesson ? `<div style="font-size:13px;margin-top:3px">${esc(o.lesson)}</div>` : ''}</div>`;
+    }).join('') || 'Nothing logged yet.';
+  } catch (e) { $('history').textContent = e.message; }
+}
+
+async function init() {
+  try {
+    ctx = await api('api/outfit/context');
+  } catch (e) { $('edBody').textContent = 'Could not reach the coach: ' + e.message; return; }
+  $('date').value = ctx.date;
+  const [h, m] = ctx.now.split(':').map(Number); const q = Math.floor(m / 15) * 15;
+  $('start').value = `${String(h).padStart(2, '0')}:${String(q).padStart(2, '0')}`;
+  $('sessions').innerHTML = ctx.sessions.map((s) => `<option value="${esc(s)}">`).join('');
+  for (const p of ctx.precip) $('precip').insertAdjacentHTML('beforeend', `<option value="${p}">${p}</option>`);
+  $('legend').innerHTML = Object.values(FELT).map(([l, c]) => `<span><span class="dot" style="background:var(${c})"></span>${l}</span>`).join('');
+  document.querySelectorAll('#body g[data-r]').forEach((g) => g.addEventListener('click', () => edit(g.dataset.r)));
+  $('fc').onclick = forecast; $('submit').onclick = submit;
+  if (!ctx.wardrobe.length) $('edBody').textContent = 'Your gear closet is empty in the coach. Sync it from the Coach dashboard first.';
+  paint(); history();
+}
+init();
+</script>
+</body>
+</html>
