@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { REQUEST_PREFIX, type CoachRequest, type RequestKind } from '../src/lib/coachRequests';
 import { dataService } from '../src/lib/supabase';
-import { getLocalDateString } from '../src/lib/trainingSessions';
+import { addDaysToDateOnly, getLocalDateString, getWeekStartDate } from '../src/lib/trainingSessions';
 import { config } from './config';
 import { notify, signIn } from './job';
 
@@ -33,6 +33,11 @@ const RULES = `You are the athlete's training coach, running unattended from a r
 - You cannot change goals, the profile or ratings from here. If something there needs changing, say so in your reply for the athlete to decide.
 - Reply in plain text, under 150 words, for the athlete to read in the app: what you did, the week's TSS against the budget, anything dropped and why. Use pounds and degrees F.`;
 
+/** The week a review covers: on Sunday (the scheduled evening review) the week ending today, otherwise last week. */
+export function reviewWeekStart(today: string): string {
+  const monday = getWeekStartDate(today);
+  return addDaysToDateOnly(monday, addDaysToDateOnly(monday, 6) === today ? 0 : -7);
+}
 const dayLine = (d: { date: string; available: boolean; max_minutes: number; note?: string }) =>
   `${d.date}: ${d.available ? `can train, up to ${d.max_minutes} min` : 'off'}${d.note ? ` (${d.note})` : ''}`;
 
@@ -40,12 +45,13 @@ function promptFor(r: CoachRequest, today: string): string {
   if (r.kind === 'plan_week') {
     const c = r.payload?.check_in;
     if (!c) throw new Error('The request has no check-in.');
-    return `Plan the week starting ${c.week_start}. Availability:\n${c.days.map(dayLine).join('\n')}\nHow the athlete feels: ${c.feel}.\nNotes: ${c.notes || '(none)'}\n\n1. Read get_training_summary, get_zones, get_weekly_review (last week), get_commute_stats and list_sessions for that week.\n2. Call get_week_budget with week_start, feel, notes and days ({date: {available, max_minutes, note}}) exactly as given above.\n3. Replace the open (PROPOSED or ACCEPTED, never COMPLETED) sessions on days the athlete offered: update a matching one or delete it, then create_session (status ACCEPTED) for each session. Leave days marked off alone.\n4. Reply with the summary.`;
+    return `Plan the week starting ${c.week_start}. Availability:\n${c.days.map(dayLine).join('\n')}\nHow the athlete feels: ${c.feel}.\nNotes: ${c.notes || '(none)'}\n\n1. Read get_training_summary, get_zones, get_weekly_review (week_start ${addDaysToDateOnly(c.week_start, -7)}, the week before), get_commute_stats and list_sessions for that week.\n2. Call get_week_budget with week_start, feel, notes and days ({date: {available, max_minutes, note}}) exactly as given above.\n3. Replace the open (PROPOSED or ACCEPTED, never COMPLETED) sessions on days the athlete offered: update a matching one or delete it, then create_session (status ACCEPTED) for each session. Leave days marked off alone.\n4. Reply with the summary.`;
   }
   if (r.kind === 'adjust_today') {
     return `Adjust today (${today}). Read get_training_summary and get_readiness. If readiness is good, leave the sessions alone. If it says to ease (low, or the athlete's notes below mention illness or pain), shorten or soften today's open sessions with update_session, never add intensity or length. Athlete's note: ${r.payload?.notes || '(none)'}\nReply with what you changed or why you left it.`;
   }
-  return `Review last week: call get_weekly_review (default week). Say what happened against the contract and the phase CTL path, what is due soon, and whether next week should repeat, hold or adjust. You change nothing. Finish by asking for next week's availability: "Open the Coach tab and tap Plan a week."`;
+  const ws = reviewWeekStart(today);
+  return `Review the week of ${ws} to ${addDaysToDateOnly(ws, 6)}: call get_weekly_review with week_start ${ws}. Say what happened against the contract and the phase CTL path, what is due soon, and whether next week should repeat, hold or adjust. You change nothing. Finish by asking for next week's availability: "Open the Coach tab and tap Plan a week."`;
 }
 
 function run(request: CoachRequest, today: string): Promise<string> {
