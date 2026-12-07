@@ -51,7 +51,7 @@ function promptFor(r: CoachRequest, today: string): string {
     return `Adjust today (${today}). Read get_training_summary and get_readiness. If readiness is good, leave the sessions alone. If it says to ease (low, or the athlete's notes below mention illness or pain), shorten or soften today's open sessions with update_session, never add intensity or length. Athlete's note: ${r.payload?.notes || '(none)'}\nReply with what you changed or why you left it.`;
   }
   const ws = reviewWeekStart(today);
-  return `Review the week of ${ws} to ${addDaysToDateOnly(ws, 6)}: call get_weekly_review with week_start ${ws}. Say what happened against the contract and the phase CTL path, what is due soon, and whether next week should repeat, hold or adjust. You change nothing. Finish by asking for next week's availability: "Open the Coach tab and tap Plan a week."`;
+  return `Review the week of ${ws} to ${addDaysToDateOnly(ws, 6)}: call get_weekly_review with week_start ${ws}. Say what happened against the contract and the phase CTL path (contract TSS leaves out e-bike rides: give the week's total, its e-bike part and the contract value, never call the difference a mismatch), what is due soon, and whether next week should repeat, hold or adjust. You change nothing. Finish by asking for next week's availability: "Open the Coach tab and tap Plan a week."`;
 }
 
 function run(request: CoachRequest, today: string): Promise<string> {

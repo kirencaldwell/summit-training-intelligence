@@ -10,6 +10,7 @@ import { calculatePMC, resolveTss } from '../src/lib/trainingMath';
 import { evaluateMetric, isKneeFlare, metricUnit, metricValueAt, stableId, withBaselines, type MetricContext, type TrackingMetric } from '../src/lib/trackingMetrics';
 import { addDaysToDateOnly, getLocalDateString, getWeekStartDate } from '../src/lib/trainingSessions';
 import { buildWeekBudget, defaultCheckIn, readDayNote, type CheckIn } from '../src/lib/weekBudget';
+import { isEbike } from '../src/lib/tags';
 import { athleteZones } from '../src/lib/zones';
 import type { Activity, Goal, TrainingSession } from '../src/types';
 import { signIn } from './job';
@@ -43,8 +44,11 @@ const briefSession = (s: TrainingSession) => ({
   target_tss: s.target_tss ?? null, status: s.status, linked_activity_ids: s.completed_activity_ids ?? [], completion_notes: s.completion_notes ?? null,
 });
 
+/** The activity's day in the athlete's time zone (start_date is UTC; an evening ride is the next day in UTC). */
+const localDay = (a: { start_date: string }) => getLocalDateString(new Date(a.start_date));
+
 const briefActivity = (a: Activity, lp: { ftp?: number; lthr?: number; weight_kg?: number }) => ({
-  id: a.id, date: a.start_date.slice(0, 10), title: a.title, sport: a.sport_type,
+  id: a.id, date: localDay(a), title: a.title, sport: a.sport_type,
   minutes: Math.round((a.moving_time_seconds || a.duration_seconds) / 60), km: round(a.distance_meters / 1000), climb_m: Math.round(a.total_elevation_gain_m),
   avg_hr: a.avg_hr ?? null, avg_power: a.avg_power ?? null, normalized_power: a.normalized_power ?? null, tss: Math.round(resolveTss(a, lp).tss),
   // null means "never rated": a missing rating is not a rating of zero
@@ -245,7 +249,7 @@ const tools: Tool[] = [
     run: async (a) => {
       const { activities, lp } = await load();
       const from = addDaysToDateOnly(getLocalDateString(), -Math.min(400, Math.max(1, Number(a.days) || 14)));
-      return activities.filter((x) => x.start_date.slice(0, 10) >= from && (!a.tag || x.tags?.includes(a.tag)) && (!a.sport || x.sport_type === a.sport))
+      return activities.filter((x) => localDay(x) >= from && (!a.tag || x.tags?.includes(a.tag)) && (!a.sport || x.sport_type === a.sport))
         .sort((x, y) => y.start_date.localeCompare(x.start_date)).map((x) => briefActivity(x, lp));
     },
   },
@@ -258,7 +262,7 @@ const tools: Tool[] = [
       const tagged = (x: Activity) => Boolean(x.tags?.includes('commute')) || /commut/i.test(x.title);
       // Commutes are rarely tagged: without a tag, a short weekday cycling ride is taken to be one
       const guess = (x: Activity) => x.sport_type === 'cycling' && ![0, 6].includes(new Date(x.start_date).getUTCDay()) && (x.moving_time_seconds || x.duration_seconds) >= 15 * 60 && (x.moving_time_seconds || x.duration_seconds) <= 60 * 60;
-      const inRange = activities.filter((x) => x.start_date.slice(0, 10) >= from);
+      const inRange = activities.filter((x) => localDay(x) >= from);
       const anyTagged = inRange.some(tagged);
       const rows = inRange.filter((x) => (anyTagged ? tagged(x) : guess(x)))
         .map((x) => ({ minutes: (x.moving_time_seconds || x.duration_seconds) / 60, tss: resolveTss(x, lp).tss, ebike: Boolean(x.tags?.some((t) => /e-?bike/i.test(t))) || /e-?bike/i.test(x.title) }));
@@ -303,7 +307,7 @@ const tools: Tool[] = [
       const settings = await dataService.getIntegrationSettings();
       if (!settings?.intervals_api_key) throw new Error('No intervals.icu key is saved on the account: add it in the app.');
       const r = await syncFromIntervals({ apiKey: settings.intervals_api_key, oldest: addDaysToDateOnly(getLocalDateString(), -(Number(a.days) || 7)) });
-      return { listed: r.listed, imported: r.imported.map((x) => ({ id: x.id, date: x.start_date.slice(0, 10), title: x.title })), updated: r.updated.length, already_have: r.alreadyHave, failed: r.failed };
+      return { listed: r.listed, imported: r.imported.map((x) => ({ id: x.id, date: localDay(x), title: x.title })), updated: r.updated.length, already_have: r.alreadyHave, failed: r.failed };
     },
   },
   {
@@ -341,7 +345,7 @@ const tools: Tool[] = [
   },
   {
     name: 'get_weekly_review',
-    description: 'Review one finished week against the goals, computed by software: actual TSS and CTL, sessions planned and completed, each goal\'s weekly-contract metrics (value that week vs target), knee flares and days since the last one, CTL against the phase path, and milestones due or overdue. Use it to decide whether to repeat, hold or adjust the next week; a miss changes the next week and is never made up.',
+    description: 'Review one finished week against the goals, computed by software: actual TSS (all activities; ebike_tss is the e-bike part) and CTL, sessions planned and completed, each goal\'s weekly-contract metrics (value that week vs target; contract metrics never count e-bike rides, so a TSS contract is actual.tss minus ebike_tss for its sports, not a mismatch), knee flares and days since the last one, CTL against the phase path, and milestones due or overdue. Use it to decide whether to repeat, hold or adjust the next week; a miss changes the next week and is never made up.',
     input: obj({ week_start: { ...DATE, description: 'Monday of the week; default is last week' } }),
     run: async (a) => {
       const today = getLocalDateString();
@@ -351,14 +355,14 @@ const tools: Tool[] = [
       const { activities, profile, pmc, lp } = await load();
       const [goals, sessions] = await Promise.all([dataService.getGoals(), dataService.getTrainingSessions()]);
       const ctx: MetricContext = { activities, sessions, pmc, profile, loadProfile: lp, today };
-      const day = (x: Activity) => x.start_date.slice(0, 10);
+      const day = localDay;
       const inWeek = activities.filter((x) => day(x) >= start && day(x) <= end);
       const planned = sessions.filter((x) => x.session_date >= start && x.session_date <= end && x.status !== 'DECLINED');
       const ctlAt = (d: string) => { let v: number | undefined; for (const p of pmc) { if (p.date <= d) v = p.ctl; else break; } return v; };
       const flares = inWeek.filter(isKneeFlare).map((x) => ({ date: day(x), title: x.title }));
       return {
         week: { start, end, finished: end < today },
-        actual: { activities: inWeek.length, tss: Math.round(inWeek.reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ctl_start: round(ctlAt(addDaysToDateOnly(start, -1)) ?? 0), ctl_end: round(ctlAt(asOf) ?? 0) },
+        actual: { activities: inWeek.length, tss: Math.round(inWeek.reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ebike_tss: Math.round(inWeek.filter(isEbike).reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ctl_start: round(ctlAt(addDaysToDateOnly(start, -1)) ?? 0), ctl_end: round(ctlAt(asOf) ?? 0) },
         sessions: { planned: planned.length, completed: planned.filter((x) => x.status === 'COMPLETED').length, planned_tss: planned.reduce((t, x) => t + (x.target_tss ?? 0), 0), not_done: planned.filter((x) => x.status !== 'COMPLETED').map((x) => ({ date: x.session_date, title: x.title })) },
         knee_flares: flares,
         goals: goals.filter((g) => g.status === 'ACTIVE').map((g) => {
@@ -366,7 +370,7 @@ const tools: Tool[] = [
           return {
             id: g.id, name: g.name,
             phase_ctl: { ctl_now: p.actualCtl && round(p.actualCtl), ctl_expected: p.expectedCtl && round(p.expectedCtl), next_target: p.nextTarget ?? null, status: p.status },
-            contract: (g.tracking_metrics ?? []).map((m) => { const v = metricValueAt(m, asOf, ctx); const e = evaluateMetric(m, ctx); return { name: m.name, value_that_week: v === undefined ? null : round(v), target: m.target, unit: metricUnit(m), hit: v === undefined ? null : v >= m.target, trend: e.status }; }),
+            contract: (g.tracking_metrics ?? []).map((m) => { const v = metricValueAt(m, asOf, ctx); const e = evaluateMetric(m, ctx); return { name: m.name, value_that_week: v === undefined ? null : round(v), target: m.target, unit: metricUnit(m), counts: `${m.sports?.length ? m.sports.join(', ') : 'all sports'}, e-bike rides never count`, hit: v === undefined ? null : v >= m.target, trend: e.status }; }),
             milestones_due: (g.milestones ?? []).filter((m) => !m.completed && m.target_date && m.target_date <= addDaysToDateOnly(today, 14)).map((m) => ({ title: m.title, target_date: m.target_date, overdue: m.target_date! < today })),
           };
         }),
