@@ -47,6 +47,38 @@ const briefSession = (s: TrainingSession) => ({
 /** The activity's day in the athlete's time zone (start_date is UTC; an evening ride is the next day in UTC). */
 const localDay = (a: { start_date: string }) => getLocalDateString(new Date(a.start_date));
 
+/** Typical commute rides from history (median length and TSS), road and e-bike apart. */
+function commuteStats(activities: Activity[], lp: { ftp?: number; lthr?: number; weight_kg?: number }, days = 60) {
+  const from = addDaysToDateOnly(getLocalDateString(), -days);
+  const tagged = (x: Activity) => Boolean(x.tags?.includes('commute')) || /commut/i.test(x.title);
+  // Commutes are rarely tagged: without a tag, a short weekday cycling ride is taken to be one (weekday in local time)
+  const weekday = (x: Activity) => new Date(`${localDay(x)}T12:00:00Z`).getUTCDay();
+  const guess = (x: Activity) => x.sport_type === 'cycling' && ![0, 6].includes(weekday(x)) && (x.moving_time_seconds || x.duration_seconds) >= 15 * 60 && (x.moving_time_seconds || x.duration_seconds) <= 60 * 60;
+  const inRange = activities.filter((x) => localDay(x) >= from);
+  const anyTagged = inRange.some(tagged);
+  const rows = inRange.filter((x) => (anyTagged ? tagged(x) : guess(x)))
+    .map((x) => ({ minutes: (x.moving_time_seconds || x.duration_seconds) / 60, tss: resolveTss(x, lp).tss, ebike: isEbike(x) || /e-?bike/i.test(x.title) }));
+  const med = (xs: number[]) => { const s = [...xs].sort((p, q) => p - q); return s.length ? round(s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+  const stat = (r: typeof rows) => ({ count: r.length, median_minutes: med(r.map((x) => x.minutes)), median_tss: med(r.map((x) => x.tss)), max_tss: r.length ? Math.round(Math.max(...r.map((x) => x.tss))) : null });
+  return { since: from, basis: anyTagged ? 'rides tagged or titled commute' : 'no rides are tagged commute, so short weekday cycling rides (15-60 min) were counted; tag commutes with update_activity to make this exact', all: stat(rows), road: stat(rows.filter((r) => !r.ebike)), ebike: stat(rows.filter((r) => r.ebike)) };
+}
+
+/**
+ * A planned commute's TSS is held to at least 80% of the athlete's typical one (road or e-bike), because commutes planned
+ * at a fraction of what they really are made weeks look light on paper and the real load overshoot the plan.
+ */
+async function commuteFloor(title: string, details: string, tss: number | undefined): Promise<{ tss?: number; note?: string }> {
+  if (!/commut/i.test(title)) return { tss };
+  const { activities, lp } = await load();
+  const st = commuteStats(activities, lp);
+  const ebike = /e-?bike/i.test(`${title} ${details}`);
+  const kind = ebike ? st.ebike : st.road;
+  if (kind.count < 5 || kind.median_tss === null) return { tss };
+  const typical = Math.round(kind.median_tss);
+  if (tss !== undefined && tss >= typical * 0.8) return { tss };
+  return { tss: typical, note: `target_tss ${tss === undefined ? 'unset' : `raised from ${tss}`} to ${typical}, the median of the athlete's last ${kind.count} ${ebike ? 'e-bike' : 'road'} commutes` };
+}
+
 const briefActivity = (a: Activity, lp: { ftp?: number; lthr?: number; weight_kg?: number }) => ({
   id: a.id, date: localDay(a), title: a.title, sport: a.sport_type,
   minutes: Math.round((a.moving_time_seconds || a.duration_seconds) / 60), km: round(a.distance_meters / 1000), climb_m: Math.round(a.total_elevation_gain_m),
@@ -212,18 +244,25 @@ const tools: Tool[] = [
     },
   },
   {
-    name: 'create_session', description: 'Add a planned session (status ACCEPTED unless you say otherwise, so it shows on the athlete\'s plan). State measurable targets in details, and use the bpm and watts from get_zones for any zone named.',
+    name: 'create_session', description: 'Add a planned session (status ACCEPTED unless you say otherwise, so it shows on the athlete\'s plan). A commute\'s target_tss is raised to the athlete\'s typical commute (get_commute_stats) when set lower; the reply says so in adjusted. State measurable targets in details, and use the bpm and watts from get_zones for any zone named.',
     input: obj({ date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, purpose: { type: ['string', 'null'], description: 'What the session is for, written exactly "<goal name>: <weekly contract item name>" (from get_weekly_review contract), so the app can tick the checklist; null to clear' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED'] } }, ['date', 'title', 'sport', 'minutes', 'details']),
     run: async (a) => {
       const f = sessionFields(a);
-      const [saved] = await dataService.saveTrainingSessions([{ id: '', status: 'ACCEPTED', focus: '', target_tss: Math.round((f.duration_minutes! / 60) * 50), ...f } as TrainingSession]);
-      return briefSession(saved);
+      const floor = await commuteFloor(f.title ?? '', f.details ?? '', f.target_tss);
+      const [saved] = await dataService.saveTrainingSessions([{ id: '', status: 'ACCEPTED', focus: '', target_tss: Math.round((f.duration_minutes! / 60) * 50), ...f, ...(floor.tss !== undefined ? { target_tss: floor.tss } : {}) } as TrainingSession]);
+      return { ...briefSession(saved), ...(floor.note ? { adjusted: floor.note } : {}) };
     },
   },
   {
     name: 'update_session', description: 'Change a planned session (any of date, title, sport, minutes, focus, details, target_tss, status).',
     input: obj({ id: { type: 'string' }, date: DATE, title: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, minutes: { type: 'number' }, focus: { type: 'string' }, purpose: { type: ['string', 'null'], description: 'What the session is for, written exactly "<goal name>: <weekly contract item name>" (from get_weekly_review contract), so the app can tick the checklist; null to clear' }, details: { type: 'string' }, target_tss: { type: 'number' }, status: { type: 'string', enum: ['PROPOSED', 'ACCEPTED', 'DECLINED'] } }, ['id']),
-    run: async (a) => { const s = await sessionById(String(a.id)); const [saved] = await dataService.saveTrainingSessions([{ ...s, ...sessionFields(a) }]); return briefSession(saved); },
+    run: async (a) => {
+      const s = await sessionById(String(a.id));
+      const next = { ...s, ...sessionFields(a) };
+      const floor = next.status === 'COMPLETED' ? {} : await commuteFloor(next.title, next.details ?? '', next.target_tss);
+      const [saved] = await dataService.saveTrainingSessions([{ ...next, ...(floor.tss !== undefined ? { target_tss: floor.tss } : {}) }]);
+      return { ...briefSession(saved), ...('note' in floor && floor.note ? { adjusted: floor.note } : {}) };
+    },
   },
   {
     name: 'delete_session', description: 'Delete a planned session.', input: obj({ id: { type: 'string' } }, ['id']),
@@ -256,20 +295,7 @@ const tools: Tool[] = [
   {
     name: 'get_commute_stats', description: 'Typical length and load of the athlete\'s commute rides from their history (median and range), to plan commute sessions realistically.',
     input: obj({ days: { type: 'number', description: 'Look back (default 60)' } }),
-    run: async (a) => {
-      const { activities, lp } = await load();
-      const from = addDaysToDateOnly(getLocalDateString(), -(Number(a.days) || 60));
-      const tagged = (x: Activity) => Boolean(x.tags?.includes('commute')) || /commut/i.test(x.title);
-      // Commutes are rarely tagged: without a tag, a short weekday cycling ride is taken to be one
-      const guess = (x: Activity) => x.sport_type === 'cycling' && ![0, 6].includes(new Date(x.start_date).getUTCDay()) && (x.moving_time_seconds || x.duration_seconds) >= 15 * 60 && (x.moving_time_seconds || x.duration_seconds) <= 60 * 60;
-      const inRange = activities.filter((x) => localDay(x) >= from);
-      const anyTagged = inRange.some(tagged);
-      const rows = inRange.filter((x) => (anyTagged ? tagged(x) : guess(x)))
-        .map((x) => ({ minutes: (x.moving_time_seconds || x.duration_seconds) / 60, tss: resolveTss(x, lp).tss, ebike: Boolean(x.tags?.some((t) => /e-?bike/i.test(t))) || /e-?bike/i.test(x.title) }));
-      const med = (xs: number[]) => { const s = [...xs].sort((p, q) => p - q); return s.length ? round(s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
-      const stat = (r: typeof rows) => ({ count: r.length, median_minutes: med(r.map((x) => x.minutes)), median_tss: med(r.map((x) => x.tss)), max_tss: r.length ? Math.round(Math.max(...r.map((x) => x.tss))) : null });
-      return { since: from, basis: anyTagged ? 'rides tagged or titled commute' : 'no rides are tagged commute, so short weekday cycling rides (15-60 min) were counted; tag commutes with update_activity to make this exact', all: stat(rows), road: stat(rows.filter((r) => !r.ebike)), ebike: stat(rows.filter((r) => r.ebike)) };
-    },
+    run: async (a) => { const { activities, lp } = await load(); return commuteStats(activities, lp, Number(a.days) || 60); },
   },
   {
     name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags, and your written assessment. Never fill a rating in yourself.',
@@ -345,7 +371,7 @@ const tools: Tool[] = [
   },
   {
     name: 'get_weekly_review',
-    description: 'Review one finished week against the goals, computed by software: actual TSS (all activities; ebike_tss is the e-bike part) and CTL, sessions planned and completed, each goal\'s weekly-contract metrics (value that week vs target; contract metrics never count e-bike rides, so a TSS contract is actual.tss minus ebike_tss for its sports, not a mismatch), knee flares and days since the last one, CTL against the phase path, and milestones due or overdue. Use it to decide whether to repeat, hold or adjust the next week; a miss changes the next week and is never made up.',
+    description: 'Review one finished week against the goals, computed by software: actual TSS (all activities; ebike_tss is the e-bike part) and CTL, sessions planned and completed (planned_tss includes planned_ebike_tss), each goal\'s weekly-contract metrics (value that week vs target; contract metrics never count e-bike rides, so a TSS contract is actual.tss minus ebike_tss for its sports, not a mismatch; a target whose target_date is after the week is a destination, so hit is null and heading compares with the week before), knee flares and days since the last one, CTL against the phase path, and milestones due or overdue. Use it to decide whether to repeat, hold or adjust the next week; a miss changes the next week and is never made up.',
     input: obj({ week_start: { ...DATE, description: 'Monday of the week; default is last week' } }),
     run: async (a) => {
       const today = getLocalDateString();
@@ -363,14 +389,26 @@ const tools: Tool[] = [
       return {
         week: { start, end, finished: end < today },
         actual: { activities: inWeek.length, tss: Math.round(inWeek.reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ebike_tss: Math.round(inWeek.filter(isEbike).reduce((t, x) => t + resolveTss(x, lp).tss, 0)), ctl_start: round(ctlAt(addDaysToDateOnly(start, -1)) ?? 0), ctl_end: round(ctlAt(asOf) ?? 0) },
-        sessions: { planned: planned.length, completed: planned.filter((x) => x.status === 'COMPLETED').length, planned_tss: planned.reduce((t, x) => t + (x.target_tss ?? 0), 0), not_done: planned.filter((x) => x.status !== 'COMPLETED').map((x) => ({ date: x.session_date, title: x.title })) },
+        sessions: { planned: planned.length, completed: planned.filter((x) => x.status === 'COMPLETED').length, planned_tss: planned.reduce((t, x) => t + (x.target_tss ?? 0), 0), planned_ebike_tss: planned.filter((x) => /e-?bike/i.test(x.title)).reduce((t, x) => t + (x.target_tss ?? 0), 0), not_done: planned.filter((x) => x.status !== 'COMPLETED').map((x) => ({ date: x.session_date, title: x.title })) },
         knee_flares: flares,
         goals: goals.filter((g) => g.status === 'ACTIVE').map((g) => {
           const p = goalProgress(g, pmc, today);
           return {
             id: g.id, name: g.name,
             phase_ctl: { ctl_now: p.actualCtl && round(p.actualCtl), ctl_expected: p.expectedCtl && round(p.expectedCtl), next_target: p.nextTarget ?? null, status: p.status },
-            contract: (g.tracking_metrics ?? []).map((m) => { const v = metricValueAt(m, asOf, ctx); const e = evaluateMetric(m, ctx); return { name: m.name, value_that_week: v === undefined ? null : round(v), target: m.target, unit: metricUnit(m), counts: `${m.sports?.length ? m.sports.join(', ') : 'all sports'}, e-bike rides never count`, hit: v === undefined ? null : v >= m.target, trend: e.status }; }),
+            contract: (g.tracking_metrics ?? []).map((m) => {
+              const v = metricValueAt(m, asOf, ctx);
+              const before = metricValueAt(m, addDaysToDateOnly(asOf, -7), ctx);
+              const e = evaluateMetric(m, ctx);
+              const due = !m.target_date || m.target_date <= end;
+              return {
+                name: m.name, value_that_week: v === undefined ? null : round(v), value_week_before: before === undefined ? null : round(before),
+                target: m.target, target_date: m.target_date ?? null, unit: metricUnit(m), counts: `${m.sports?.length ? m.sports.join(', ') : 'all sports'}, e-bike rides never count`,
+                // Before its date a target is where the athlete is heading, not a weekly bar: judge the direction, not a miss
+                hit: !due || v === undefined ? null : v >= m.target, heading: due ? null : v === undefined || before === undefined ? null : v > before ? 'up' : v < before ? 'down' : 'flat',
+                trend: e.status,
+              };
+            }),
             milestones_due: (g.milestones ?? []).filter((m) => !m.completed && m.target_date && m.target_date <= addDaysToDateOnly(today, 14)).map((m) => ({ title: m.title, target_date: m.target_date, overdue: m.target_date! < today })),
           };
         }),
