@@ -3,7 +3,7 @@
 Raw text is always kept; structured numbers are optional and flagged as estimated or from a label.
 All writes go through the functions here (and the MCP tools that wrap them).
 """
-import json, os, sqlite3, datetime as dt
+import contextlib, json, os, sqlite3, datetime as dt
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo(os.environ.get("COACH_TZ", "America/Los_Angeles"))  # the athlete's local day decides 'today'
@@ -36,7 +36,16 @@ BASIS = {"estimate", "label", "unknown"}
 def now(): return dt.datetime.now(TZ).isoformat(timespec="seconds")
 def today(): return dt.datetime.now(TZ).date().isoformat()
 
+@contextlib.contextmanager
 def conn():
+    # sqlite3's own `with` only commits; it never closes, so a long-running server leaked one file per request.
+    c = _open()
+    try:
+        with c: yield c
+    finally:
+        c.close()
+
+def _open():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
