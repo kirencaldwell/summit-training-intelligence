@@ -3,6 +3,7 @@ import { ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, 
 import type { Activity, AthleteProfile } from '../types';
 import { analyzeRun, formatPace, RUN_KMH } from '../lib/runAnalysis';
 import { kmhToMph, roundTo } from '../lib/units';
+import { elevationProfile } from '../lib/elevationAxis';
 
 interface RunAnalysisProps {
   activity: Activity;
@@ -35,10 +36,8 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
 
   const hasPace = run.series.some((p) => p.pace_min_per_mi !== undefined);
   const hasHr = run.series.some((p) => p.hr !== undefined);
-  const elevations = run.series.map((p) => p.elevation_ft).filter((v): v is number => v !== undefined);
-  const elevLow = elevations.reduce((m, v) => (v < m ? v : m), Infinity);
-  const elevHigh = elevations.reduce((m, v) => (v > m ? v : m), -Infinity);
-  const hasElevation = elevations.length > 10 && elevHigh - elevLow >= 15;
+  const elevation = elevationProfile(run.series.map((p) => p.elevation_ft));
+  const hasElevation = elevation.show;
   const rw = run.run_walk;
   const isRunWalk = rw !== undefined && rw.walking_s >= 60 && rw.run_stretches >= 2;
 
@@ -91,7 +90,7 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
       {/* Pace and heart rate over time */}
       {(hasPace || hasHr) && (
         <div className="rounded-xl border border-white/10 bg-slate-900/40 p-4">
-          <h3 className="text-sm font-semibold text-slate-300 mb-2">Pace & Heart Rate</h3>
+          <h3 className="text-sm font-semibold text-slate-300 mb-2">Pace & Heart Rate{hasElevation ? ' over elevation' : ''}</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={run.series} margin={{ top: 5, right: 5, left: -10, bottom: 0 }}>
@@ -100,13 +99,13 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
                 {/* Faster pace is a smaller number, so the axis is flipped: up is faster */}
                 {hasPace && <YAxis yAxisId="pace" reversed stroke="#F87171" tick={{ fontSize: 10 }} tickFormatter={paceTick} domain={['dataMin', 'dataMax']} />}
                 {hasHr && <YAxis yAxisId="hr" orientation="right" stroke="#F43F5E" tick={{ fontSize: 10 }} domain={['dataMin - 5', 'dataMax + 5']} />}
-                {hasElevation && <YAxis yAxisId="elev" hide domain={[elevLow, elevHigh + (elevHigh - elevLow) * 2]} />}
+                {hasElevation && <YAxis yAxisId="elev" hide domain={elevation.domain} allowDataOverflow />}
                 <Tooltip
                   contentStyle={tooltipStyle}
                   labelFormatter={(v) => clock(Number(v))}
                   formatter={(value, name) => [name === 'Pace' ? `${paceTick(Number(value))} /mi` : name === 'Elevation' ? `${Number(value).toLocaleString()} ft` : `${value} bpm`, name]}
                 />
-                {hasElevation && <Area yAxisId="elev" type="monotone" dataKey="elevation_ft" stroke="none" fill="#64748B" fillOpacity={0.25} name="Elevation" isAnimationActive={false} />}
+                {hasElevation && <Area yAxisId="elev" type="monotone" dataKey="elevation_ft" stroke="#94A3B8" strokeWidth={1} fill="#94A3B8" fillOpacity={0.2} name="Elevation" isAnimationActive={false} />}
                 {hasPace && <Line yAxisId="pace" type="monotone" dataKey="pace_min_per_mi" stroke="#F87171" dot={false} strokeWidth={1.5} name="Pace" connectNulls={false} isAnimationActive={false} />}
                 {hasHr && <Line yAxisId="hr" type="monotone" dataKey="hr" stroke="#FDA4AF" dot={false} strokeWidth={1} name="Heart rate" connectNulls={false} isAnimationActive={false} />}
               </ComposedChart>

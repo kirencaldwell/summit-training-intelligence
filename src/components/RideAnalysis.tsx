@@ -5,6 +5,7 @@ import {
 } from 'recharts';
 import type { Activity, AthleteProfile } from '../types';
 import { isEbike } from '../lib/tags';
+import { elevationProfile } from '../lib/elevationAxis';
 import { powerCurve, sampleSpacingSeconds, selectionStats, smoothedSeries, summarizeStreams, type CurvePoint, type RunInfo } from '../lib/streamSummary';
 
 interface RideAnalysisProps {
@@ -105,10 +106,8 @@ const RideAnalysisInner: React.FC<RideAnalysisProps> = ({ activity, profile }) =
   if (!streams || streams.length === 0 || !summary) return null;
   const hasPower = series.some((p) => p.watts !== undefined && p.watts > 0);
   const hasHr = series.some((p) => p.hr !== undefined);
-  const elevations = series.map((p) => p.elevation_ft).filter((v): v is number => v !== undefined);
-  const elevLow = elevations.reduce((m, v) => (v < m ? v : m), Infinity);
-  const elevHigh = elevations.reduce((m, v) => (v > m ? v : m), -Infinity);
-  const hasElevation = elevations.length > 10 && elevHigh - elevLow >= 15;
+  const elevation = elevationProfile(series.map((p) => p.elevation_ft));
+  const hasElevation = elevation.show;
   const blocks = summary.block_structure?.blocks ?? [];
   const efforts = summary.sustained_power_efforts?.efforts ?? [];
   const surges = summary.power_surges?.surges ?? [];
@@ -162,7 +161,7 @@ const RideAnalysisInner: React.FC<RideAnalysisProps> = ({ activity, profile }) =
     <div className="space-y-4">
       <div ref={chartRef}>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <h3 className="text-sm font-semibold text-slate-300">Power & Heart Rate</h3>
+          <h3 className="text-sm font-semibold text-slate-300">{hasPower ? 'Power & Heart Rate' : 'Heart Rate'}{hasElevation && showElevation ? ' over elevation' : ''}</h3>
           <select
             value={smoothing}
             onChange={(e) => setSmoothing(Number(e.target.value))}
@@ -220,7 +219,7 @@ const RideAnalysisInner: React.FC<RideAnalysisProps> = ({ activity, profile }) =
               {hasPower && <YAxis yAxisId="watts" stroke="#F59E0B" tick={{ fontSize: 10 }} unit="W" />}
               {hasHr && <YAxis yAxisId="hr" orientation="right" stroke="#F43F5E" tick={{ fontSize: 10 }} unit="bpm" domain={['dataMin - 5', 'dataMax + 5']} />}
               {hasElevation && showElevation && (
-                <YAxis yAxisId="elev" hide width={0} orientation="right" domain={[elevLow, elevLow + (elevHigh - elevLow) * 2.2]} />
+                <YAxis yAxisId="elev" hide width={0} orientation="right" domain={elevation.domain} allowDataOverflow />
               )}
               <Tooltip
                 contentStyle={tooltipStyle}
@@ -228,7 +227,7 @@ const RideAnalysisInner: React.FC<RideAnalysisProps> = ({ activity, profile }) =
                 formatter={(value, name) => [name === 'Elevation' ? `${Number(value).toLocaleString()} ft` : name === 'Watts' ? `${value} W` : `${value} bpm`, name]}
               />
               {hasElevation && showElevation && (
-                <Area yAxisId="elev" type="monotone" dataKey="elevation_ft" name="Elevation" stroke="#94A3B8" strokeWidth={1} fill="#94A3B8" fillOpacity={0.15} dot={false} activeDot={false} isAnimationActive={false} connectNulls />
+                <Area yAxisId="elev" type="monotone" dataKey="elevation_ft" name="Elevation" stroke="#94A3B8" strokeWidth={1} fill="#94A3B8" fillOpacity={0.2} dot={false} activeDot={false} isAnimationActive={false} connectNulls />
               )}
               {areas.map((a) => (
                 <ReferenceArea key={a.key} yAxisId={hasPower ? 'watts' : 'hr'} x1={a.x1} x2={a.x2} fill={a.fill} fillOpacity={0.2} stroke="none" />
