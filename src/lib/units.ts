@@ -20,6 +20,14 @@ export const roundTo = (value: number, decimals: number) => {
 
 /** Distance in miles from meters, e.g. "26.2 mi" */
 export const formatMilesFromMeters = (m: number) => `${roundTo(kmToMi(m / 1000), 1).toLocaleString()} mi`;
+
+/** Pace as m:ss per mile from seconds and meters; an em dash when there is no distance. */
+export function formatPacePerMile(seconds: number, meters: number): string {
+  const miles = kmToMi(meters / 1000);
+  if (!(miles > 0.05) || !(seconds > 0)) return '—';
+  const s = Math.round(seconds / miles);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} /mi`;
+}
 /** Distance in miles from km (goal targets), e.g. "26.2 mi" */
 export const formatMilesFromKm = (km: number) => `${roundTo(kmToMi(km), 1).toLocaleString()} mi`;
 /** Elevation in whole feet from meters, e.g. "4,230 ft" */

@@ -43,6 +43,7 @@ const SPORT_OPTIONS: { value: SportType; label: string }[] = [
   { value: 'resort_skiing', label: 'Resort Skiing' },
   { value: 'scrambling', label: 'Peak Scramble' },
   { value: 'weighted_hiking', label: 'Weighted Hike' },
+  { value: 'running', label: 'Running' },
   { value: 'workout', label: 'Workout / Gym' },
 ];
 

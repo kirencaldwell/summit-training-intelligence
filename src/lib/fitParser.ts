@@ -43,6 +43,8 @@ function mapFitSport(sport?: string, subSport?: string): SportType {
   const s = (sport || '').toLowerCase();
   const ss = (subSport || '').toLowerCase();
 
+  // Road, trail, track, treadmill and virtual running are their own sport (checked before the virtual-ride rule)
+  if (s === 'running') return 'running';
   if (ss.includes('virtual') || ss.includes('indoor_cycling')) return 'zwift';
   // E-bike rides are road/trail cycling with motor assist (they get an "e-bike" tag on import)
   if (s.includes('e_bik') || ss.includes('e_bike')) return 'cycling';
@@ -267,6 +269,8 @@ function findDescendantText(element: Element, localName: string): string | undef
 
 function mapGpxSport(typeText: string | undefined, hasPower: boolean): SportType {
   const type = (typeText || '').toLowerCase();
+  // Before the virtual rule, so a VirtualRun stays a run
+  if (type.includes('run')) return 'running';
   if (type.includes('virtual')) return 'zwift';
   if (type.includes('cycl') || type.includes('ride') || type.includes('bike')) return 'cycling';
   if (type.includes('skimo') || type.includes('ski mount')) return 'skimo';
@@ -274,7 +278,7 @@ function mapGpxSport(typeText: string | undefined, hasPower: boolean): SportType
   if (type.includes('alpine') || type.includes('resort') || type.includes('downhill') || type.includes('snowboard')) return 'resort_skiing';
   if (type.includes('ski') || type.includes('snow')) return 'backcountry_skiing';
   if (type.includes('scrambl') || type.includes('climb') || type.includes('mountain')) return 'scrambling';
-  if (type.includes('hik') || type.includes('walk') || type.includes('run')) return 'weighted_hiking';
+  if (type.includes('hik') || type.includes('walk')) return 'weighted_hiking';
   return hasPower ? 'cycling' : 'weighted_hiking';
 }
 

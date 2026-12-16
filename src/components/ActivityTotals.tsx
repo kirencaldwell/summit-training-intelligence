@@ -16,6 +16,7 @@ const SPORTS: { key: SportType; label: string; color: string }[] = [
   { key: 'resort_skiing', label: 'Resort Ski', color: '#F472B6' },
   { key: 'scrambling', label: 'Scrambling', color: '#A78BFA' },
   { key: 'weighted_hiking', label: 'Weighted Hike', color: '#FBBF24' },
+  { key: 'running', label: 'Running', color: '#F87171' },
 ];
 
 const METRICS: { key: ProgressMetric; title: string; unit: string }[] = [
