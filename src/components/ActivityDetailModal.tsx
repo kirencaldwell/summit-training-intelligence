@@ -9,8 +9,9 @@ import { describeTssSource, resolveTss } from '../lib/trainingMath';
 import { tssRange } from '../lib/intensityModel';
 import { kgToLb, kmhToMph, lbToKg, mToFt, roundTo } from '../lib/units';
 import { RouteMapViewer } from './RouteMapViewer';
-import { formatFeetFromMeters, formatFtPerHourFromMph, formatMilesFromMeters } from '../lib/units';
+import { formatFeetFromMeters, formatFtPerHourFromMph, formatMilesFromMeters, formatPacePerMile } from '../lib/units';
 import { RideAnalysis } from './RideAnalysis';
+import { RunAnalysis } from './RunAnalysis';
 import { EbikeCheckPanel } from './EbikeCheckPanel';
 import { estimateMunter, isMunterSport } from '../lib/munter';
 import { ClimbRateChart } from './ClimbRateChart';
@@ -304,6 +305,7 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
   const [isEditing, setIsEditing] = useState(false);
 
   const durationMin = Math.round(activity.duration_seconds / 60);
+  const isRun = activity.sport_type === 'running';
   const munter = useMemo(
     () => (isMunterSport(activity.sport_type) ? estimateMunter(activity.streams_data) : undefined),
     [activity.sport_type, activity.streams_data],
@@ -389,12 +391,21 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
             <span className="text-lg font-extrabold text-white">{formatMilesFromMeters(activity.distance_meters)}</span>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5">
-            <span className="text-xs text-slate-400 flex items-center mb-1">
-              <Mountain className="w-3.5 h-3.5 mr-1 text-sky-400" /> Elevation Gain
-            </span>
-            <span className="text-lg font-extrabold text-white">{formatFeetFromMeters(activity.total_elevation_gain_m)}</span>
-          </div>
+          {isRun ? (
+            <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5">
+              <span className="text-xs text-slate-400 flex items-center mb-1">
+                <Clock className="w-3.5 h-3.5 mr-1 text-red-400" /> Avg Pace
+              </span>
+              <span className="text-lg font-extrabold text-white">{formatPacePerMile(activity.moving_time_seconds || activity.duration_seconds, activity.distance_meters)}</span>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5">
+              <span className="text-xs text-slate-400 flex items-center mb-1">
+                <Mountain className="w-3.5 h-3.5 mr-1 text-sky-400" /> Elevation Gain
+              </span>
+              <span className="text-lg font-extrabold text-white">{formatFeetFromMeters(activity.total_elevation_gain_m)}</span>
+            </div>
+          )}
 
           <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5">
             <span className="text-xs text-slate-400 flex items-center mb-1">
@@ -408,14 +419,23 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
 
         {/* Secondary Training Engine Metrics */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {activity.normalized_power && (
+          {isRun && (
+            <div className="p-3 rounded-xl bg-sky-500/5 border border-sky-500/20">
+              <span className="text-[11px] text-sky-400 font-medium flex items-center">
+                <Mountain className="w-3 h-3 mr-1" /> Elevation Gain
+              </span>
+              <p className="text-base font-bold text-slate-100">{formatFeetFromMeters(activity.total_elevation_gain_m)}</p>
+            </div>
+          )}
+
+          {!isRun && activity.normalized_power && (
             <div className="p-3 rounded-xl bg-amber-500/5 border border-amber-500/20">
               <span className="text-[11px] text-amber-400 font-medium">Normalized Power (NP)</span>
               <p className="text-base font-bold text-slate-100">{activity.normalized_power} W</p>
             </div>
           )}
 
-          {activity.intensity_factor && (
+          {!isRun && activity.intensity_factor && (
             <div className="p-3 rounded-xl bg-amber-500/5 border border-amber-500/20">
               <span className="text-[11px] text-amber-400 font-medium">Intensity Factor (IF)</span>
               <p className="text-base font-bold text-slate-100">{activity.intensity_factor}</p>
@@ -431,7 +451,7 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
             </div>
           )}
 
-          {activity.avg_vam_mh && (
+          {!isRun && activity.avg_vam_mh && (
             <div className="p-3 rounded-xl bg-sky-500/5 border border-sky-500/20">
               <span className="text-[11px] text-sky-400 font-medium">Ascent Rate (VAM)</span>
               <p className="text-base font-bold text-slate-100">{formatFtPerHourFromMph(activity.avg_vam_mh)}</p>
@@ -544,7 +564,7 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
         )}
 
         {/* Time-series chart with detected efforts and time-at-power */}
-        <RideAnalysis activity={activity} profile={profile} />
+        {isRun ? <RunAnalysis activity={activity} profile={profile} /> : <RideAnalysis activity={activity} profile={profile} />}
 
         {onDelete && (
           <div className="border-t border-white/10 pt-4">
