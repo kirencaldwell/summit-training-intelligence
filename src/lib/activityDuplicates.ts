@@ -3,6 +3,8 @@ import type { Activity } from '../types';
 function sportFamily(sportType: string): string {
   if (sportType === 'cycling' || sportType === 'zwift') return 'cycling';
   if (sportType === 'skimo' || sportType === 'backcountry_skiing' || sportType === 'resort_skiing') return 'skiing';
+  // A run one device saved as a hike (older imports did that) is still the same outing
+  if (sportType === 'running' || sportType === 'weighted_hiking') return 'on_foot';
   return sportType;
 }
 

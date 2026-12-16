@@ -2,7 +2,7 @@ import { useIsDesktop } from '../lib/useMediaQuery';
 import React, { useState } from 'react';
 import type { Goal, GoalMilestone, PeriodizationPhase, SportType } from '../types';
 import { formatFeetFromMeters, formatMilesFromKm, ftToM, kmToMi, mToFt, miToKm, roundTo } from '../lib/units';
-import { Mountain, Bike, Footprints, Compass, Plus, CheckCircle2, Trash2, Calendar, Sparkles, Award, X, Layers, Flag, Bot, Pencil } from 'lucide-react';
+import { Mountain, Bike, Footprints, PersonStanding, Compass, Plus, CheckCircle2, Trash2, Calendar, Sparkles, Award, X, Layers, Flag, Bot, Pencil } from 'lucide-react';
 
 interface GoalsManagerProps {
   goals: Goal[];
@@ -204,6 +204,7 @@ export const GoalsManager: React.FC<GoalsManagerProps> = ({
       case 'resort_skiing': return Mountain;
       case 'scrambling': return Compass;
       case 'weighted_hiking': return Footprints;
+      case 'running': return PersonStanding;
       default: return Sparkles;
     }
   };
@@ -217,6 +218,7 @@ export const GoalsManager: React.FC<GoalsManagerProps> = ({
       case 'resort_skiing': return 'bg-pink-500/10 text-pink-400 border-pink-500/30';
       case 'scrambling': return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
       case 'weighted_hiking': return 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+      case 'running': return 'bg-red-500/10 text-red-400 border-red-500/30';
       default: return 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30';
     }
   };
@@ -531,6 +533,7 @@ export const GoalsManager: React.FC<GoalsManagerProps> = ({
                     <option value="resort_skiing">Resort Skiing</option>
                     <option value="scrambling">Peak Scrambling</option>
                     <option value="weighted_hiking">Weighted Hiking</option>
+                    <option value="running">Running</option>
                     <option value="general">General Endurance</option>
                   </select>
                 </div>

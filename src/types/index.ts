@@ -9,7 +9,8 @@ export type SportType =
   | 'resort_skiing'
   | 'workout'
   | 'scrambling' 
-  | 'weighted_hiking';
+  | 'weighted_hiking'
+  | 'running';
 
 export type GoalStatus = 'ACTIVE' | 'COMPLETED' | 'DEPRIORITIZED';
 

@@ -116,7 +116,8 @@ export function mapStravaType(type: string): { sport?: SportType; ebike: boolean
   if (t === 'backcountryski') return { sport: 'backcountry_skiing', ebike: false };
   if (t.includes('ski')) return { sport: 'backcountry_skiing', ebike: false };
   if (t.includes('climb') || t === 'mountaineering') return { sport: 'scrambling', ebike: false };
-  if (t === 'hike' || t === 'walk' || t === 'run' || t === 'trailrun' || t === 'snowshoe' || t === 'virtualrun') {
+  if (t === 'run' || t === 'trailrun' || t === 'virtualrun') return { sport: 'running', ebike: false };
+  if (t === 'hike' || t === 'walk' || t === 'snowshoe') {
     return { sport: 'weighted_hiking', ebike: false };
   }
   // Gym, studio and other indoor training (Intervals.icu "Workout", "WeightTraining", "Yoga" ...)

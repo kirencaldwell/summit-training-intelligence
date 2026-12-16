@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import type { Activity, AthleteProfile, SportType } from '../types';
-import { formatFeetFromMeters, formatMilesFromMeters } from '../lib/units';
+import { formatFeetFromMeters, formatMilesFromMeters, formatPacePerMile } from '../lib/units';
 import { collectTags } from '../lib/tags';
 import { RouteThumb } from './RouteThumb';
 import { canImproveWithAi, resolveTss, type TssSource } from '../lib/trainingMath';
 import type { GroupScore, ModelSummary } from '../lib/intensityModel';
 import { ebikeCandidates } from '../lib/ebikeChecks';
 import { movingCandidates } from '../lib/movingChecks';
-import { Mountain, Bike, Compass, Footprints, Dumbbell, ShieldAlert, Zap, Calendar, Search, Trash2, Tag, X, SlidersHorizontal } from 'lucide-react';
+import { Mountain, Bike, Compass, Footprints, PersonStanding, Dumbbell, ShieldAlert, Zap, Calendar, Search, Trash2, Tag, X, SlidersHorizontal } from 'lucide-react';
 
 interface BulkEstimateState {
   running: boolean;
@@ -106,6 +106,7 @@ export const ActivityList: React.FC<ActivityListProps> = ({
     { key: 'resort_skiing', label: 'Resort Ski', icon: Mountain },
     { key: 'scrambling', label: 'Peak Scramble', icon: Compass },
     { key: 'weighted_hiking', label: 'Weighted Hike', icon: Footprints },
+    { key: 'running', label: 'Running', icon: PersonStanding },
     { key: 'workout', label: 'Workout / Gym', icon: Dumbbell },
   ];
 
@@ -146,6 +147,7 @@ export const ActivityList: React.FC<ActivityListProps> = ({
       case 'resort_skiing': return 'bg-pink-500/10 text-pink-400 border-pink-500/30';
       case 'scrambling': return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
       case 'weighted_hiking': return 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+      case 'running': return 'bg-red-500/10 text-red-400 border-red-500/30';
       case 'workout': return 'bg-orange-500/10 text-orange-400 border-orange-500/30';
     }
   };
@@ -434,7 +436,7 @@ export const ActivityList: React.FC<ActivityListProps> = ({
 
               {/* Stats Row */}
               <p className="md:hidden text-xs text-slate-400">
-                {formatMilesFromMeters(act.distance_meters)} · {formatFeetFromMeters(act.total_elevation_gain_m)} ·{' '}
+                {formatMilesFromMeters(act.distance_meters)} · {act.sport_type === 'running' ? formatPacePerMile(act.moving_time_seconds || act.duration_seconds, act.distance_meters) : formatFeetFromMeters(act.total_elevation_gain_m)} ·{' '}
                 <span className="font-semibold text-amber-400">{(() => {
                   const load = resolveTss(act, loadProfile);
                   return load.tss > 0 ? `TSS ${load.source === 'power' ? '' : '~'}${Math.round(load.tss)}` : 'TSS N/A';
@@ -446,10 +448,17 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                   <p className="text-xs font-extrabold text-slate-200">{formatMilesFromMeters(act.distance_meters)}</p>
                 </div>
 
-                <div>
-                  <span className="text-[10px] text-slate-500 uppercase font-medium">Elev</span>
-                  <p className="text-xs font-extrabold text-slate-200">{formatFeetFromMeters(act.total_elevation_gain_m)}</p>
-                </div>
+                {act.sport_type === 'running' ? (
+                  <div>
+                    <span className="text-[10px] text-slate-500 uppercase font-medium">Pace</span>
+                    <p className="text-xs font-extrabold text-slate-200">{formatPacePerMile(act.moving_time_seconds || act.duration_seconds, act.distance_meters)}</p>
+                  </div>
+                ) : (
+                  <div>
+                    <span className="text-[10px] text-slate-500 uppercase font-medium">Elev</span>
+                    <p className="text-xs font-extrabold text-slate-200">{formatFeetFromMeters(act.total_elevation_gain_m)}</p>
+                  </div>
+                )}
 
                 <div>
                   <span className="text-[10px] text-slate-500 uppercase font-medium">TSS</span>

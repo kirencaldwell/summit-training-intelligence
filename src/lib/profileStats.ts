@@ -5,11 +5,11 @@ import { isEbike } from './tags';
 /** Everything on the Profile page that is worked out from the athlete's activities, with no AI. */
 export const SPORT_COLORS: Record<SportType, string> = {
   cycling: '#34D399', zwift: '#E2E8F0', skimo: '#38BDF8', backcountry_skiing: '#60A5FA',
-  resort_skiing: '#F472B6', scrambling: '#A78BFA', weighted_hiking: '#FBBF24', workout: '#FB923C',
+  resort_skiing: '#F472B6', scrambling: '#A78BFA', weighted_hiking: '#FBBF24', running: '#F87171', workout: '#FB923C',
 };
 export const SPORT_LABELS: Record<SportType, string> = {
   cycling: 'Road cycling', zwift: 'Zwift / indoor', skimo: 'Skimo', backcountry_skiing: 'Backcountry ski',
-  resort_skiing: 'Resort ski', scrambling: 'Scrambling', weighted_hiking: 'Weighted hike', workout: 'Workout / gym',
+  resort_skiing: 'Resort ski', scrambling: 'Scrambling', weighted_hiking: 'Weighted hike', running: 'Running', workout: 'Workout / gym',
 };
 
 /** The athlete's own calendar day an activity belongs to (a UTC date puts an evening activity on the next day). */

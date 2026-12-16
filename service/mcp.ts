@@ -22,7 +22,7 @@ import { trainingSummary } from './summary';
  * and chooses sessions. It speaks MCP's streamable HTTP in its simplest form: one JSON reply per POST, no streaming.
  */
 
-const SPORTS = ['cycling', 'zwift', 'skimo', 'backcountry_skiing', 'resort_skiing', 'scrambling', 'weighted_hiking', 'workout'] as const;
+const SPORTS = ['cycling', 'zwift', 'skimo', 'backcountry_skiing', 'resort_skiing', 'scrambling', 'weighted_hiking', 'running', 'workout'] as const;
 const DATE = { type: 'string', description: 'YYYY-MM-DD' } as const;
 const round = (n: number, p = 1) => Math.round(n * 10 ** p) / 10 ** p;
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -84,8 +84,44 @@ const briefActivity = (a: Activity, lp: { ftp?: number; lthr?: number; weight_kg
   minutes: Math.round((a.moving_time_seconds || a.duration_seconds) / 60), km: round(a.distance_meters / 1000), climb_m: Math.round(a.total_elevation_gain_m),
   avg_hr: a.avg_hr ?? null, avg_power: a.avg_power ?? null, normalized_power: a.normalized_power ?? null, tss: Math.round(resolveTss(a, lp).tss),
   // null means "never rated": a missing rating is not a rating of zero
+  ...(a.sport_type === 'running' ? { miles: round(a.distance_meters / 1609.344, 2), pace_per_mile: paceText(a) } : {}),
   knee: a.knee_discomfort_level ?? null, rpe: a.perceived_exertion ?? null, tags: a.tags ?? [], notes: a.effort_notes ?? null,
 });
+
+/** Moving pace as m:ss per mile, or null without distance. */
+function paceText(a: Activity): string | null {
+  const sec = a.moving_time_seconds || a.duration_seconds;
+  const mi = a.distance_meters / 1609.344;
+  if (!(mi > 0.05) || !(sec > 0)) return null;
+  const perMi = Math.round(sec / mi);
+  return `${Math.floor(perMi / 60)}:${String(perMi % 60).padStart(2, '0')}`;
+}
+
+/** Running by week (Monday start, local days): runs, time, miles, average pace and HR, longest run, knee ratings. */
+function runningStats(activities: Activity[], weeks = 8) {
+  const thisWeek = getWeekStartDate(getLocalDateString());
+  const from = addDaysToDateOnly(thisWeek, -7 * (weeks - 1));
+  const runs = activities.filter((x) => x.sport_type === 'running' && localDay(x) >= from).sort((p, q) => localDay(p).localeCompare(localDay(q)));
+  const out = [];
+  for (let i = 0; i < weeks; i++) {
+    const start = addDaysToDateOnly(from, 7 * i);
+    const end = addDaysToDateOnly(start, 6);
+    const w = runs.filter((x) => localDay(x) >= start && localDay(x) <= end);
+    const sec = w.reduce((t, x) => t + (x.moving_time_seconds || x.duration_seconds), 0);
+    const mi = w.reduce((t, x) => t + x.distance_meters / 1609.344, 0);
+    const hr = w.filter((x) => x.avg_hr);
+    const rated = w.filter((x) => x.knee_discomfort_level !== null && x.knee_discomfort_level !== undefined);
+    const longest = w.reduce<Activity | null>((b, x) => (!b || (x.moving_time_seconds || x.duration_seconds) > (b.moving_time_seconds || b.duration_seconds) ? x : b), null);
+    out.push({
+      week_start: start, runs: w.length, minutes: Math.round(sec / 60), miles: round(mi, 1),
+      avg_pace_per_mile: mi > 0.05 ? paceText({ moving_time_seconds: sec, duration_seconds: sec, distance_meters: mi * 1609.344 } as Activity) : null,
+      avg_hr: hr.length ? Math.round(hr.reduce((t, x) => t + (x.moving_time_seconds || x.duration_seconds) * x.avg_hr!, 0) / hr.reduce((t, x) => t + (x.moving_time_seconds || x.duration_seconds), 0)) : null,
+      longest_run_minutes: longest ? Math.round((longest.moving_time_seconds || longest.duration_seconds) / 60) : null,
+      max_knee: rated.length ? Math.max(...rated.map((x) => x.knee_discomfort_level!)) : null,
+    });
+  }
+  return { weeks: out, runs: runs.map((x) => ({ id: x.id, date: localDay(x), title: x.title, minutes: Math.round((x.moving_time_seconds || x.duration_seconds) / 60), miles: round(x.distance_meters / 1609.344, 2), pace_per_mile: paceText(x), avg_hr: x.avg_hr ?? null, knee: x.knee_discomfort_level ?? null, rpe: x.perceived_exertion ?? null })) };
+}
 
 const goalOut = (g: Goal) => ({
   id: g.id, name: g.name, priority: g.priority, status: g.status, sport: g.sport_type, target_date: g.target_date ?? null, summary: g.objective_summary,
@@ -298,10 +334,16 @@ const tools: Tool[] = [
     run: async (a) => { const { activities, lp } = await load(); return commuteStats(activities, lp, Number(a.days) || 60); },
   },
   {
-    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags, and your written assessment. Never fill a rating in yourself.',
-    input: obj({ id: { type: 'string' }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, assessment: { type: 'string', description: 'Your written assessment of how this activity fits the plan and goals; shown in the app\'s activity view' } }, ['id']),
+    name: 'get_running_stats', description: 'Running by week (Monday start): number of runs, minutes, miles, average pace per mile and HR, longest run and highest knee rating, plus each run. Use it to progress the run-walk plan.',
+    input: obj({ weeks: { type: 'number', description: 'How many weeks back, including this one (default 8)' } }),
+    run: async (a) => { const { activities } = await load(); return runningStats(activities, Math.min(52, Math.max(1, Number(a.weeks) || 8))); },
+  },
+  {
+    name: 'update_activity', description: 'Record how an activity went: knee discomfort 0-10 (use only a rating the athlete gave), RPE 1-10, notes, tags, and your written assessment. Never fill a rating in yourself. sport fixes a wrong type (e.g. a run imported as a hike).',
+    input: obj({ id: { type: 'string' }, sport: { type: 'string', enum: [...SPORTS] }, knee: { type: ['integer', 'null'], minimum: 0, maximum: 10 }, rpe: { type: ['integer', 'null'], minimum: 1, maximum: 10 }, notes: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, assessment: { type: 'string', description: 'Your written assessment of how this activity fits the plan and goals; shown in the app\'s activity view' } }, ['id']),
     run: async (a) => {
       const u: Partial<Activity> = {};
+      if (a.sport !== undefined) { if (!(SPORTS as readonly string[]).includes(a.sport)) throw new Error(`sport must be one of ${SPORTS.join(', ')}`); u.sport_type = a.sport; }
       if (a.knee !== undefined) u.knee_discomfort_level = a.knee === null ? (null as unknown as undefined) : Number(a.knee);
       if (a.rpe !== undefined) u.perceived_exertion = a.rpe === null ? (null as unknown as undefined) : Number(a.rpe);
       if (typeof a.notes === 'string') u.effort_notes = a.notes;
