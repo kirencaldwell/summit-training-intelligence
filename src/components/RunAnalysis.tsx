@@ -26,9 +26,7 @@ const clock = (sec: number) => {
 const minutes = (sec: number) => `${Math.round(sec / 60)} min`;
 const paceTick = (v: number) => `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}`;
 
-const ZONE_COLORS = ['#64748B', '#34D399', '#FBBF24', '#F97316', '#F43F5E'];
-
-/** Running in place of the ride analysis: pace and heart rate over time, run versus walk, mile splits, HR zones. */
+/** Running in place of the ride analysis: pace and heart rate over time, run versus walk, mile splits (HR zones are shown for every activity). */
 export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) => {
   const streams = activity.streams_data;
   const run = useMemo(() => analyzeRun(streams, { lthr: profile?.lthr }), [streams, profile?.lthr]);
@@ -41,7 +39,6 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
   const elevLow = elevations.reduce((m, v) => (v < m ? v : m), Infinity);
   const elevHigh = elevations.reduce((m, v) => (v > m ? v : m), -Infinity);
   const hasElevation = elevations.length > 10 && elevHigh - elevLow >= 15;
-  const zoneTotal = run.hr_zones.reduce((t, z) => t + z.seconds, 0);
   const rw = run.run_walk;
   const isRunWalk = rw !== undefined && rw.walking_s >= 60 && rw.run_stretches >= 2;
 
@@ -118,7 +115,7 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
         </div>
       )}
 
-      <div className="grid sm:grid-cols-2 gap-4">
+      <div>
         {/* Mile splits */}
         {run.splits.length > 0 && (
           <div className="rounded-xl border border-white/10 bg-slate-900/40 p-4">
@@ -148,28 +145,6 @@ export const RunAnalysis: React.FC<RunAnalysisProps> = ({ activity, profile }) =
           </div>
         )}
 
-        {/* Time in heart-rate zones */}
-        {zoneTotal > 0 && (
-          <div className="rounded-xl border border-white/10 bg-slate-900/40 p-4">
-            <h3 className="text-sm font-semibold text-slate-300 mb-2">Heart-rate zones</h3>
-            <ul className="space-y-1.5">
-              {run.hr_zones.map((z, i) => {
-                const pct = Math.round((z.seconds / zoneTotal) * 100);
-                return (
-                  <li key={z.zone} className="text-[11px] text-slate-300">
-                    <div className="flex justify-between tabular-nums">
-                      <span>{z.zone} {z.name} <span className="text-slate-500">({z.min ?? '<'}{z.min !== null && z.max !== null ? '–' : ''}{z.max ?? '+'} bpm)</span></span>
-                      <span>{minutes(z.seconds)} · {pct}%</span>
-                    </div>
-                    <div className="h-1.5 rounded bg-white/5 mt-0.5">
-                      <div className="h-1.5 rounded" style={{ width: `${pct}%`, backgroundColor: ZONE_COLORS[i] ?? '#94A3B8' }} />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
       </div>
     </div>
   );
