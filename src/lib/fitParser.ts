@@ -39,6 +39,15 @@ function fitSkiIsAmbiguous(sport?: string, subSport?: string): boolean {
   return !(ss.includes('backcountry') || ss.includes('resort') || ss.includes('skimo') || ss.includes('mountaineering') || s.includes('cross_country') || ss.includes('cross_country'));
 }
 
+/**
+ * Many devices (newer Garmins among them) write only the "enhanced" altitude and speed fields, which have more range.
+ * Reading just altitude/speed dropped both from those recordings, so their charts had no elevation profile.
+ */
+const altitudeOf = (r: any): number | undefined =>
+  typeof r.altitude === 'number' ? r.altitude : typeof r.enhanced_altitude === 'number' ? r.enhanced_altitude : undefined;
+const speedOf = (r: any): number | undefined =>
+  typeof r.speed === 'number' ? r.speed : typeof r.enhanced_speed === 'number' ? r.enhanced_speed : undefined;
+
 function mapFitSport(sport?: string, subSport?: string): SportType {
   const s = (sport || '').toLowerCase();
   const ss = (subSport || '').toLowerCase();
@@ -124,7 +133,7 @@ export async function parseFitFile(file: File): Promise<Activity> {
         const movingTimeSec: number = session.total_timer_time || durationSec;
         const distanceM: number = session.total_distance || 0;
         let elevM: number = session.total_ascent || 0;
-        if (!elevM) elevM = ascentFromAltitude(records.map((r: any) => r.altitude));
+        if (!elevM) elevM = ascentFromAltitude(records.map(altitudeOf));
 
         // ── Stream arrays ─────────────────────────────────────────────────
         const wattsArray: number[] = records
@@ -140,7 +149,7 @@ export async function parseFitFile(file: File): Promise<Activity> {
           .filter((v): v is number => typeof v === 'number' && v >= 0);
 
         const speedArray: number[] = records
-          .map((r: any) => r.speed)
+          .map(speedOf)
           .filter((v): v is number => typeof v === 'number' && v >= 0);
 
         const hasPowerSamples = records.some((record: any) => typeof record.power === 'number');
@@ -204,9 +213,9 @@ export async function parseFitFile(file: File): Promise<Activity> {
             time: i * step,
             watts: typeof r.power === 'number' ? r.power : undefined,
             hr: typeof r.heart_rate === 'number' ? r.heart_rate : undefined,
-            alt: typeof r.altitude === 'number' ? r.altitude : undefined,
+            alt: altitudeOf(r),
             cadence: typeof r.cadence === 'number' ? r.cadence : undefined,
-            speed: typeof r.speed === 'number' ? r.speed : undefined,
+            speed: speedOf(r),
             lat: r.position_lat,
             lng: r.position_long,
           }));
