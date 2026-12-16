@@ -12,6 +12,7 @@ import { RouteMapViewer } from './RouteMapViewer';
 import { formatFeetFromMeters, formatFtPerHourFromMph, formatMilesFromMeters, formatPacePerMile } from '../lib/units';
 import { RideAnalysis } from './RideAnalysis';
 import { RunAnalysis } from './RunAnalysis';
+import { HrZoneChart } from './HrZoneChart';
 import { EbikeCheckPanel } from './EbikeCheckPanel';
 import { estimateMunter, isMunterSport } from '../lib/munter';
 import { ClimbRateChart } from './ClimbRateChart';
@@ -565,6 +566,8 @@ const ActivityDetailContent: React.FC<Omit<ActivityDetailModalProps, 'activity'>
 
         {/* Time-series chart with detected efforts and time-at-power */}
         {isRun ? <RunAnalysis activity={activity} profile={profile} /> : <RideAnalysis activity={activity} profile={profile} />}
+
+        <HrZoneChart activity={activity} profile={profile} />
 
         {onDelete && (
           <div className="border-t border-white/10 pt-4">

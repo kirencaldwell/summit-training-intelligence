@@ -1,6 +1,6 @@
 import type { MetricStreamPoint } from '../types';
 import { toSeconds } from './streamSummary';
-import { athleteZones } from './zones';
+import { hrZoneTimes, type HrZoneTime } from './hrZoneTime';
 import { kmToMi, mToFt } from './units';
 
 /**
@@ -25,7 +25,6 @@ export interface RunWalk {
   avg_run_pace_s_per_mi?: number; avg_walk_pace_s_per_mi?: number;
   stretches: { kind: 'run' | 'walk'; start_s: number; seconds: number; pace_s_per_mi?: number; avg_hr?: number }[];
 }
-export interface HrZoneTime { zone: string; name: string; min: number | null; max: number | null; seconds: number }
 export interface RunPoint { time: number; pace_min_per_mi?: number; hr?: number; elevation_ft?: number }
 export interface RunAnalysis {
   splits: RunSplit[];
@@ -143,16 +142,7 @@ export function analyzeRun(points: MetricStreamPoint[] | undefined, opts: { lthr
   }
 
   // Time in heart-rate zones (the athlete's LTHR zones, the same ones the plan names)
-  const bands = athleteZones(null, opts.lthr ?? null).hr_zones_bpm;
-  const hr_zones: HrZoneTime[] = bands.map((b) => ({ ...b, seconds: 0 }));
-  if (hr_zones.length) {
-    for (let i = 0; i < n; i++) {
-      const hr = secs[i]?.hr;
-      if (hr === undefined) continue;
-      const z = hr_zones.find((b) => (b.min === null || hr >= b.min) && (b.max === null || hr <= b.max)) ?? (hr < (hr_zones[0].max ?? 0) ? hr_zones[0] : hr_zones[hr_zones.length - 1]);
-      z.seconds++;
-    }
-  }
+  const hr_zones: HrZoneTime[] = hrZoneTimes(points, opts.lthr);
 
   // Cadence while running; one-leg readings (strides per minute, under 120) are doubled to steps
   let avg_cadence_spm: number | undefined;
