@@ -1,5 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
+import { findClimbs } from '../src/lib/climbs';
 import { goalConflicts } from '../src/lib/goalConflicts';
+import { hrZoneTimes } from '../src/lib/hrZoneTime';
+import { analyzeRun, formatPace } from '../src/lib/runAnalysis';
+import { powerCurve, sampleSpacingSeconds, selectionStats, summarizeStreams } from '../src/lib/streamSummary';
 import { syncFromIntervals } from '../src/lib/intervals';
 import { assessReadiness } from '../src/lib/morningCheck';
 import { readSnapshots, refreshReadiness, snapshotFor } from '../src/lib/readiness';
@@ -326,6 +330,38 @@ const tools: Tool[] = [
       const from = addDaysToDateOnly(getLocalDateString(), -Math.min(400, Math.max(1, Number(a.days) || 14)));
       return activities.filter((x) => localDay(x) >= from && (!a.tag || x.tags?.includes(a.tag)) && (!a.sport || x.sport_type === a.sport))
         .sort((x, y) => y.start_date.localeCompare(x.start_date)).map((x) => briefActivity(x, lp));
+    },
+  },
+  {
+    name: 'get_activity_detail',
+    description: 'One activity\'s recorded efforts, from its second-by-second data: each climb (time, gain, grade, avg and normalized power, % of FTP, HR, cadence), best power for 5 s to 60 min, time in each HR zone, sustained efforts, intervals and a coarse timeline; for runs, mile splits and run/walk. Pass from_min and to_min (minutes from the start) for one section\'s stats. Use it to check a session\'s targets were hit.',
+    input: obj({ id: { type: 'string' }, from_min: { type: 'number' }, to_min: { type: 'number' } }, ['id']),
+    run: async (a) => {
+      const [profile, act] = await Promise.all([dataService.getProfile(), dataService.getActivityById(String(a.id))]);
+      if (!act) throw new Error(`No activity with id ${a.id}.`);
+      const lp = { ftp: profile.ftp, lthr: profile.lthr, weight_kg: profile.weight_kg };
+      const pts = act.streams_data;
+      const base = briefActivity(act, lp);
+      if (!pts || pts.length < 10) return { ...base, detail: null, note: 'No recorded time-series for this activity.' };
+      const ftp = profile.ftp || undefined;
+      if (a.from_min !== undefined || a.to_min !== undefined) {
+        const from = Number(a.from_min ?? 0) * 60;
+        const to = a.to_min === undefined ? Number.MAX_SAFE_INTEGER : Number(a.to_min) * 60;
+        return { ...base, section: { from_min: a.from_min ?? 0, to_min: a.to_min ?? null, ...selectionStats(pts, from, to, ftp) } };
+      }
+      const run = act.sport_type === 'running' ? analyzeRun(pts, { lthr: profile.lthr }) : undefined;
+      const summary = summarizeStreams(pts, { ftp, lthr: profile.lthr, maxHr: profile.max_hr, ebike: isEbike(act) });
+      const curve = powerCurve(pts).filter((c) => [5, 60, 300, 600, 1200, 1800, 3600].includes(c.seconds))
+        .map((c) => ({ seconds: c.seconds, watts: c.watts, ...(ftp ? { percent_ftp: Math.round((c.watts / ftp) * 100) } : {}), start_min: round(c.start / 60) }));
+      return {
+        ...base,
+        sample_spacing_seconds: sampleSpacingSeconds(pts),
+        climbs: findClimbs(pts, ftp),
+        best_power: curve,
+        hr_zones_minutes: hrZoneTimes(pts, profile.lthr).map((z) => ({ zone: z.zone, bpm: `${z.min ?? ''}-${z.max ?? ''}`, minutes: round(z.seconds / 60) })),
+        ...(run ? { run: { splits: run.splits.map((s) => ({ ...s, pace: formatPace(s.pace_s_per_mi) })), run_walk: run.run_walk ?? null, avg_cadence_spm: run.avg_cadence_spm ?? null } } : {}),
+        ...(summary ? { efforts: { sustained: summary.sustained_power_efforts, blocks: summary.block_structure, short_hard: summary.short_hard_efforts, high_hr: summary.high_heart_rate_periods, distribution: summary.power_distribution, ebike_note: summary.ebike_note }, timeline: summary.timeline } : {}),
+      };
     },
   },
   {
