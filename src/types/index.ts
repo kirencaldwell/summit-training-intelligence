@@ -101,6 +101,10 @@ export interface AthleteProfile {
   max_hr: number; // e.g. 192 BPM
   lthr: number; // e.g. 172 BPM
   weight_kg: number; // e.g. 70.5 kg
+  /** For the resting-calorie estimate (Mifflin-St Jeor) */
+  height_cm?: number | null;
+  birth_year?: number | null;
+  sex?: 'male' | 'female' | null;
   /** The athlete's own notes about themselves (injuries, history, constraints, preferences) for the coach */
   notes?: string;
 }

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { findClimbs } from '../src/lib/climbs';
+import { missingForEnergy, recentEnergy } from '../src/lib/energy';
 import { goalConflicts } from '../src/lib/goalConflicts';
 import { hrZoneTimes } from '../src/lib/hrZoneTime';
 import { analyzeRun, formatPace } from '../src/lib/runAnalysis';
@@ -16,7 +17,7 @@ import { addDaysToDateOnly, getLocalDateString, getWeekStartDate } from '../src/
 import { buildWeekBudget, defaultCheckIn, readDayNote, type CheckIn } from '../src/lib/weekBudget';
 import { isEbike } from '../src/lib/tags';
 import { athleteZones } from '../src/lib/zones';
-import type { Activity, Goal, TrainingSession } from '../src/types';
+import type { Activity, AthleteProfile, Goal, TrainingSession } from '../src/types';
 import { signIn } from './job';
 import { trainingSummary } from './summary';
 
@@ -126,6 +127,8 @@ function runningStats(activities: Activity[], weeks = 8) {
   }
   return { weeks: out, runs: runs.map((x) => ({ id: x.id, date: localDay(x), title: x.title, minutes: Math.round((x.moving_time_seconds || x.duration_seconds) / 60), miles: round(x.distance_meters / 1609.344, 2), pace_per_mile: paceText(x), avg_hr: x.avg_hr ?? null, knee: x.knee_discomfort_level ?? null, rpe: x.perceived_exertion ?? null })) };
 }
+
+const profileOut = (p: AthleteProfile) => ({ ftp: p.ftp, lthr: p.lthr, max_hr: p.max_hr, weight_kg: p.weight_kg, height_cm: p.height_cm ?? null, birth_year: p.birth_year ?? null, sex: p.sex ?? null, notes: p.notes ?? null });
 
 const goalOut = (g: Goal) => ({
   id: g.id, name: g.name, priority: g.priority, status: g.status, sport: g.sport_type, target_date: g.target_date ?? null, summary: g.objective_summary,
@@ -390,18 +393,30 @@ const tools: Tool[] = [
     },
   },
   {
-    name: 'get_profile', description: 'The athlete profile: FTP, LTHR, max HR, weight and notes.', input: obj({}),
-    run: async () => { const p = await dataService.getProfile(); return { ftp: p.ftp, lthr: p.lthr, max_hr: p.max_hr, weight_kg: p.weight_kg, notes: p.notes ?? null }; },
+    name: 'get_profile', description: 'The athlete profile: FTP, LTHR, max HR, weight, height, birth year, sex and notes.', input: obj({}),
+    run: async () => profileOut(await dataService.getProfile()),
   },
   {
-    name: 'update_profile', description: 'Update FTP, LTHR, max HR, weight (kg) or notes. Only change what the athlete told you or a test showed.',
-    input: obj({ ftp: { type: 'number' }, lthr: { type: 'number' }, max_hr: { type: 'number' }, weight_kg: { type: 'number' }, notes: { type: 'string' } }),
+    name: 'update_profile', description: 'Update FTP, LTHR, max HR, weight (kg), height (cm), birth year, sex or notes. Only change what the athlete told you or a test showed.',
+    input: obj({ ftp: { type: 'number' }, lthr: { type: 'number' }, max_hr: { type: 'number' }, weight_kg: { type: 'number' }, height_cm: { type: 'number' }, birth_year: { type: 'integer' }, sex: { type: 'string', enum: ['male', 'female'] }, notes: { type: 'string' } }),
     run: async (a) => {
       const u: Record<string, unknown> = {};
-      for (const k of ['ftp', 'lthr', 'max_hr', 'weight_kg'] as const) if (a[k] !== undefined) { const n = Number(a[k]); if (!(n > 0)) throw new Error(`${k} must be positive`); u[k] = n; }
+      for (const k of ['ftp', 'lthr', 'max_hr', 'weight_kg', 'height_cm', 'birth_year'] as const) if (a[k] !== undefined) { const n = Number(a[k]); if (!(n > 0)) throw new Error(`${k} must be positive`); u[k] = n; }
+      if (a.sex !== undefined) { if (a.sex !== 'male' && a.sex !== 'female') throw new Error('sex must be male or female'); u.sex = a.sex; }
       if (typeof a.notes === 'string') u.notes = a.notes;
-      const p = await dataService.updateProfile(u);
-      return { ftp: p.ftp, lthr: p.lthr, max_hr: p.max_hr, weight_kg: p.weight_kg, notes: p.notes ?? null };
+      return profileOut(await dataService.updateProfile(u));
+    },
+  },
+  {
+    name: 'get_energy_estimate', description: 'Estimated calories burned per day as a range (resting from Mifflin-St Jeor, everyday movement, and each activity above resting: power-based for rides with power, distance for runs, climbing for hikes, MET ranges otherwise). The same numbers as the Profile page. For fuelling advice, not a target: the weight trend is the measure.',
+    input: obj({ days: { type: 'number', description: 'How many days back including today (default 7)' } }),
+    run: async (a) => {
+      const [p, activities] = await Promise.all([dataService.getProfile(), dataService.getActivities()]);
+      const missing = missingForEnergy(p);
+      if (missing.length) return { available: false, missing, note: `Set ${missing.join(', ')} with update_profile (from what the athlete told you) or in the app's Settings.` };
+      const days = recentEnergy(p, activities, Math.min(60, Math.max(1, Number(a.days) || 7)));
+      const n = days.length;
+      return { available: true, weight_kg_used: p.weight_kg, per_day_average: { low: Math.round(days.reduce((t, d) => t + d.total.low, 0) / n), high: Math.round(days.reduce((t, d) => t + d.total.high, 0) / n) }, days };
     },
   },
   {
