@@ -29,6 +29,11 @@ export const AthleteProfileModal: React.FC<AthleteProfileModalProps> = ({
   const [maxHr, setMaxHr] = useState(numberText(profile.max_hr));
   const [weightLb, setWeightLb] = useState(numberText(profile.weight_kg, kgToLb));
   const [notes, setNotes] = useState(profile.notes ?? '');
+  const totalIn = profile.height_cm ? Math.round(profile.height_cm / 2.54) : 0;
+  const [heightFt, setHeightFt] = useState(totalIn ? String(Math.floor(totalIn / 12)) : '');
+  const [heightIn, setHeightIn] = useState(totalIn ? String(totalIn % 12) : '');
+  const [birthYear, setBirthYear] = useState(profile.birth_year ? String(profile.birth_year) : '');
+  const [sex, setSex] = useState<string>(profile.sex ?? '');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [isCoachSettingsOpen, setIsCoachSettingsOpen] = useState(false);
@@ -52,6 +57,9 @@ export const AthleteProfileModal: React.FC<AthleteProfileModalProps> = ({
         max_hr: Math.round(positive(maxHr)),
         weight_kg: roundTo(lbToKg(positive(weightLb)), 2),
         notes: notes.trim(),
+        height_cm: positive(heightFt) || positive(heightIn) ? roundTo((positive(heightFt) * 12 + positive(heightIn)) * 2.54, 1) : null,
+        birth_year: positive(birthYear) > 1900 ? Math.round(positive(birthYear)) : null,
+        sex: sex === 'male' || sex === 'female' ? sex : null,
       });
       onClose();
     } catch (err) {
@@ -107,6 +115,29 @@ export const AthleteProfileModal: React.FC<AthleteProfileModalProps> = ({
               Name
               <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your name" className={inputClass} />
             </label>
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="text-xs text-slate-400 font-medium">
+                Height (ft)
+                <input type="number" min={0} value={heightFt} onChange={(e) => setHeightFt(e.target.value)} placeholder="e.g. 5" className={inputClass} />
+              </label>
+              <label className="text-xs text-slate-400 font-medium">
+                Height (in)
+                <input type="number" min={0} max={11} value={heightIn} onChange={(e) => setHeightIn(e.target.value)} placeholder="e.g. 10" className={inputClass} />
+              </label>
+              <label className="text-xs text-slate-400 font-medium">
+                Birth year
+                <input type="number" min={1900} value={birthYear} onChange={(e) => setBirthYear(e.target.value)} placeholder="e.g. 1990" className={inputClass} />
+              </label>
+              <label className="text-xs text-slate-400 font-medium">
+                Sex
+                <select value={sex} onChange={(e) => setSex(e.target.value)} className={inputClass}>
+                  <option value="">Not set</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </label>
+            </div>
+            <p className="mt-2 text-[11px] text-slate-500">Used only for the daily calorie-burn estimate on your profile.</p>
           </div>
 
           {/* Physiological Engine Inputs */}

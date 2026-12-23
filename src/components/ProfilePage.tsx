@@ -7,6 +7,7 @@ import { SPORT_COLORS, SPORT_LABELS, activitiesByDay, personalBests, streaks, we
 import { formatFeetFromMeters, formatLbFromKg, formatMilesFromMeters } from '../lib/units';
 import { ActivityCalendar } from './ActivityCalendar';
 import { ActivityTotals } from './ActivityTotals';
+import { EnergyPanel } from './EnergyPanel';
 
 interface ProfilePageProps {
   profile: AthleteProfile;
@@ -126,6 +127,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ profile, activities, s
               </ResponsiveContainer>
             </div>
           </section>
+
+          <EnergyPanel profile={profile} activities={activities} onEditProfile={onEditProfile} />
 
           <section className="glass-panel rounded-2xl border border-white/10 p-4 sm:p-5 space-y-2" aria-label="Personal bests">
             <h2 className="text-base font-bold text-white flex items-center gap-2"><Award className="w-4 h-4 text-amber-400" /> Personal bests</h2>

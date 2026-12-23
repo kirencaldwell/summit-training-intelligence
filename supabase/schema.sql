@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 -- Existing databases: add `notes` and fold the old injury_notes / recovery_routines columns into it once.
 -- (Those two columns are no longer used by the app; they are left in place so nothing is lost.)
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS notes TEXT;
+-- Height, birth year and sex for the daily calorie-burn estimate on the Profile page
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS height_cm NUMERIC;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS birth_year INTEGER;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS sex TEXT CHECK (sex IN ('male', 'female'));
 
 DO $$
 BEGIN
